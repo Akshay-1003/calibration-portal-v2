@@ -1,3 +1,4 @@
+export const lifecycleEventOptions = [["calibration.reminder", "Calibration due / overdue"], ["inward.confirmed", "Laboratory inward recorded"], ["calibration.completed", "Calibration completed"], ["certificate.published", "Certificates published"], ["certificate.revised", "Certificates revised"], ["outward.acceptance_ready", "Ready for acceptance"], ["acceptance.submitted", "Customer acceptance submitted"], ["planning.submitted", "Planning request submitted"], ["planning.acknowledged", "Planning request acknowledged"], ["planning.scheduled", "Planning request scheduled"], ["planning.in_progress", "Planning request started"], ["planning.cancelled", "Planning request cancelled"], ["planning.completed", "Planning request completed"]] as const;
 export type NotificationChannel = "Portal" | "Email" | "WhatsApp";
 export type ReminderType = "30_days" | "15_days" | "7_days" | "due_date" | "overdue";
 export type DeliveryStatus = "upcoming" | "sent" | "failed" | "responded";
@@ -16,9 +17,12 @@ export interface ReminderTimingSettings {
 }
 
 export interface OrganizationNotificationSettings {
+  event_channels?: Record<string, NotificationChannel[]>;
+  customer_event_opt_outs?: Record<string, NotificationChannel[]>;
   laboratory_id?: string | null;
   timezone?: string;
   delivery_time?: string;
+  delivery_end_time?: string | null;
   customer_opt_outs?: NotificationChannel[];
   whatsapp_consents?: Record<string, boolean>;
   id?: string | null;
@@ -34,6 +38,9 @@ export interface OrganizationNotificationSettings {
 }
 
 export interface NotificationEvent {
+  event_type?: string | null;
+  gauge_ids?: string[];
+  gauge_inward_ids?: string[];
   planning_request_id?: string | null;
   snapshots?: import("./planningTypes").ReminderSnapshot[];
   deliveries?: Array<{ channel: string; destination: string; status: string; reason?: string }>;
@@ -65,6 +72,7 @@ export interface NotificationEvent {
 }
 
 export interface NotificationListResponse {
+  unread_count?: number;
   notifications: NotificationEvent[];
   total_count: number;
 }

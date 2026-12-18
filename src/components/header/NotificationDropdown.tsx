@@ -1,3 +1,4 @@
+import { useNotificationRealtime } from "../../features/notifications/useNotificationRealtime";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -10,6 +11,7 @@ import { useAdminNotifications, useMarkAdminNotificationRead } from "../../featu
 import type { NotificationEvent } from "../../features/notifications/types";
 
 export default function NotificationDropdown() {
+  useNotificationRealtime();
   const [isOpen, setIsOpen] = useState(false);
   const adminNotificationsQuery = useAdminNotifications({ limit: 25 });
   const markRead = useMarkAdminNotificationRead();
@@ -20,14 +22,14 @@ export default function NotificationDropdown() {
       notifications.filter(
         (item) =>
           !item.read_by_internal &&
-          (item.pending_calibration_request ||
+          (item.event_type || item.pending_calibration_request ||
             item.delivery_status === "failed" ||
             item.response_status === "not_now" ||
             item.priority === "high")
       ),
     [notifications]
   );
-  const unreadCount = notifications.filter((item) => !item.read_by_internal).length;
+  const unreadCount = adminNotificationsQuery.data?.unread_count ?? notifications.filter((item) => !item.read_by_internal).length;
 
   const toggleDropdown = () => setIsOpen((current) => !current);
   const closeDropdown = () => setIsOpen(false);
@@ -131,6 +133,7 @@ function NotificationItem({
           <p className="text-sm font-semibold leading-5 text-gray-900 dark:text-white">
             {notification.title}
           </p>
+          {notification.event_type && <><p className="text-xs text-gray-500">{notification.message}</p><Link to={notification.action_url || "/settings/notifications"} className="mt-2 block text-xs text-blue-600">View details</Link></>}
           {notification.response_label && <p className="text-xs text-gray-500">{notification.response_label}</p>}
           {notification.planning_request_id && <Link to={`/settings/notifications?request=${notification.planning_request_id}#planning-requests`} className="mt-2 block text-xs text-blue-600">View planning request</Link>}
           {notification.deliveries?.map((delivery, index) => <p key={index} className="text-xs text-gray-500">{delivery.channel}: {delivery.status} {delivery.reason}</p>)}

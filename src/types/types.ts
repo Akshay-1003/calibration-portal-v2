@@ -118,6 +118,18 @@ export interface InvoiceBillingComponent {
 // Invoice Billing Item
 // Note: specifications can be null in API responses, but we convert to empty object {} when building payloads
 export interface InvoiceBillingItem {
+  item_kind?: 'custom' | null;
+  quotation_label?: string | null;
+  gauge_name?: string | null;
+  serial_number?: string | null;
+  make?: string | null;
+  range_from?: number | string | null;
+  range_to?: number | string | null;
+  basic_size?: string | null;
+  range_size?: string | null;
+  unit?: string | null;
+  quotation_snapshot?: Record<string, unknown>;
+
   source_type?: string;
   gauge_inward_id?: string | null;
   repair_id?: string | null;
@@ -139,8 +151,16 @@ export interface InvoiceBillingItem {
 
 // Invoice Details
 export interface InvoiceDetails {
+  cgst_enabled?: boolean | null;
+  sgst_enabled?: boolean | null;
+  cgst_rate?: number | null;
+  sgst_rate?: number | null;
+  cgst_amount_override?: number | null;
+  sgst_amount_override?: number | null;
   billing_items: InvoiceBillingItem[];
   sub_total: number;
+  charges_before_gst?: boolean;
+  taxable_amount?: number;
   packing: number;
   courier: number;
   discount?: number;
@@ -183,6 +203,10 @@ export interface Invoice {
   billing_firm_name?: string;
   party_id?: string;
   billing_date?: string;
+  invoice_type?: 'standard' | 'quotation';
+  quotation_id?: string | null;
+  quotation_number?: string | null;
+  quotation_date?: string | null;
   invoice_number: string;
   date_of_issue: string; // YYYY-MM-DD
   order_number?: string | null;

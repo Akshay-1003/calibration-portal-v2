@@ -1,8 +1,13 @@
+import { useAuthStore } from "../../features/auth/store/authStore";
+import { decodeCalibrationAccessToken } from "../../features/auth/utils/calibrationToken";
+import { extractErrorMessage } from "../../utils/extractErrorMessage";
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "../../components/ui/select";
+import { WhatsAppTestPanel } from "../../features/notifications/WhatsAppTestPanel";
 import { useEffect, useMemo, useState } from "react";
 import { PlanningRequests } from "../../features/notifications/PlanningRequests";
 import { useAuth } from "../../features/auth";
 import type { ReactNode } from "react";
-import { Card as V3Card } from '@heroui/react';
+import { Tabs, Card as V3Card } from '@heroui/react';
 import { Button, Separator, Spinner, Switch as V3Switch } from '@heroui/react';
 import {
   BellAlertIcon,
@@ -16,6 +21,7 @@ import {
   useUpdateOrganizationNotificationSettings,
 } from "../../features/notifications/hooks";
 import {
+  lifecycleEventOptions,
   defaultNotificationSettings,
   type OrganizationNotificationSettings,
   type ReminderTimingSettings,
@@ -38,7 +44,7 @@ const splitRecipients = (value: string) =>
     .map((item) => item.trim())
     .filter(Boolean);
 
-export const SettingsNotifications = () => {
+const NotificationSettingsContent = () => {
   const { user } = useAuth();
   const canManageSettings = ["lab_admin", "org_admin", "super_admin", "superadmin"].includes(user?.role ?? "");
   const organizationsQuery = useOrganizationsQuery();
@@ -186,11 +192,23 @@ export const SettingsNotifications = () => {
               <div className="grid gap-4 md:grid-cols-2">
                 <label className="text-sm">Customer timezone<input className="mt-1 w-full rounded-md border border-gray-200 px-3 py-2" value={draft.timezone ?? "Asia/Kolkata"} onChange={e => updateDraft("timezone", e.target.value)} /></label>
                 <label className="text-sm">Delivery time<input type="time" className="mt-1 w-full rounded-md border border-gray-200 px-3 py-2" value={draft.delivery_time ?? "09:00"} onChange={e => updateDraft("delivery_time", e.target.value)} /></label>
+                <label className="text-sm">Sending ends (optional)<input type="time" className="mt-1 w-full rounded-md border border-gray-200 px-3 py-2" value={draft.delivery_end_time ?? ""} onChange={e => updateDraft("delivery_end_time", e.target.value || null)} /></label>
               </div>
               <p className="text-xs text-gray-500">Customer opt-outs take priority. WhatsApp consent is managed by the customer administrator for each destination number.</p>
               {Boolean(draft.customer_opt_outs?.length) && <p className="text-sm text-amber-700">Customer opted out of: {draft.customer_opt_outs?.join(", ")}</p>}
 
               <Separator />
+
+              <section className="space-y-3">
+                <h3 className="text-sm font-semibold">Portal lifecycle notifications</h3>
+                <div className="grid gap-3 sm:grid-cols-2">{lifecycleEventOptions.map(([event, label]) =>
+                  <label key={event} className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 px-4 py-3 text-sm">
+                    {label}<V3Switch size="sm" isSelected={(draft.event_channels?.[event] ?? ["Portal"]).includes("Portal")}
+                      onChange={enabled => updateDraft("event_channels", { ...draft.event_channels, [event]: enabled ? [...new Set([...(draft.event_channels?.[event] ?? []), "Portal" as const])] : (draft.event_channels?.[event] ?? (["Portal", "Email", "WhatsApp"] as const)).filter(channel => channel !== "Portal") })}>
+                      <V3Switch.Control><V3Switch.Thumb /></V3Switch.Control>
+                    </V3Switch>
+                  </label>)}</div>
+              </section>
 
               <div className="grid gap-6 xl:grid-cols-[1fr_1.2fr]">
                 <section className="space-y-3">
@@ -308,3 +326,57 @@ function RecipientList({
     </label>
   );
 }
+
+export const SettingsNotifications = () => {
+  const { user, switchLaboratoryContext } = useAuth();
+  const accessToken = useAuthStore(state => state.accessToken);
+  const claims = decodeCalibrationAccessToken(accessToken ?? "");
+  const superAdmin = user?.role === "super_admin" || user?.role === "superadmin";
+  const scoped = Boolean(user?.organization_id) && (!superAdmin || claims?.scope === "laboratory");
+  const [laboratory, setLaboratory] = useState("");
+  const [switching, setSwitching] = useState(false);
+  const [contextError, setContextError] = useState<string | null>(null);
+  const laboratories = useOrganizationsQuery({ directory: "laboratories", enabled: Boolean(superAdmin && !scoped) });
+  const changeContext = async (id: string | null) => {
+    setSwitching(true); setContextError(null);
+    try {
+      await switchLaboratoryContext(id);
+      setLaboratory("");
+    } catch (error) {
+      setContextError(extractErrorMessage(error, "Unable to select laboratory. Please try again."));
+    } finally { setSwitching(false); }
+  };
+  if (!scoped || switching) return <section className="space-y-4 rounded-lg border border-gray-200 bg-white p-5">
+    <h3 className="text-lg font-semibold">Notification settings</h3>
+    <p className="text-sm text-gray-600">{switching ? "Updating laboratory context…" : "Select a laboratory to manage its notifications and test messages."}</p>
+    {superAdmin && !switching && <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+      <div className="w-full sm:max-w-sm">
+        <label htmlFor="notification-laboratory" className="mb-1 block text-sm font-medium">Laboratory</label>
+        <Select value={laboratory} onValueChange={value => setLaboratory(value ?? "")}>
+          <SelectTrigger id="notification-laboratory" aria-label="Laboratory" className="w-full"><SelectValue placeholder={laboratories.isLoading ? "Loading laboratories…" : "Select laboratory"} /></SelectTrigger>
+          <SelectContent>{(laboratories.data?.organizations ?? []).filter(lab => lab.org_type === "laboratory" && lab.is_active !== false && !lab.archived).map(lab => <SelectItem key={lab.id} value={lab.id}>{lab.name}</SelectItem>)}</SelectContent>
+        </Select>
+      </div>
+      <Button variant="primary" onPress={() => void changeContext(laboratory)} isDisabled={!laboratory || laboratories.isLoading}>Use laboratory</Button>
+    </div>}
+    {!superAdmin && <p className="text-sm text-gray-600">Sign in with a laboratory account to continue.</p>}
+    {laboratories.error && <p role="alert" className="text-sm text-red-700">{extractErrorMessage(laboratories.error, "Unable to load laboratories.")}</p>}
+    {contextError && <p role="alert" className="text-sm text-red-700">{contextError}</p>}
+  </section>;
+  return <div className="space-y-4" key={user?.organization_id}>
+    {superAdmin && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-4 py-3">
+      <p className="text-sm font-medium">Laboratory: {user?.organization_name || user?.organization?.name || "Selected laboratory"}</p>
+      <Button variant="outline" onPress={() => void changeContext(null)}>Change laboratory</Button>
+    </div>}
+    {contextError && <p role="alert" className="text-sm text-red-700">{contextError}</p>}
+    <Tabs defaultSelectedKey="settings">
+    <Tabs.ListContainer><Tabs.List aria-label="Notification settings">
+      <Tabs.Tab id="settings">Notification Settings<Tabs.Indicator /></Tabs.Tab>
+      <Tabs.Tab id="whatsapp-test">WhatsApp<Tabs.Indicator /></Tabs.Tab>
+      <Tabs.Tab id="email-test">Email<Tabs.Indicator /></Tabs.Tab>
+    </Tabs.List></Tabs.ListContainer>
+    <Tabs.Panel id="settings"><NotificationSettingsContent /></Tabs.Panel>
+    <Tabs.Panel id="whatsapp-test"><WhatsAppTestPanel /></Tabs.Panel>
+    <Tabs.Panel id="email-test"><WhatsAppTestPanel channel="Email" /></Tabs.Panel>
+  </Tabs></div>;
+};

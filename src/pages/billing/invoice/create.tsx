@@ -141,12 +141,13 @@ export default function CreateInvoicePage() {
   const posQuery = useCustomerPos(selectedPartyId);
   const poMode = Boolean((watch('outward_ids') ?? []).length && posQuery.data?.items.some(po => po.status === 'active'));
   const repairOnly = (watch('outward_ids') ?? []).length === 0 && (watch('repair_ids') ?? []).length > 0;
-  const availabilityQuery = useBillingAvailability(poMode ? selectedPartyId : undefined);
+  const availabilityQuery = useBillingAvailability(selectedPartyId);
   const submitting = createInvoiceMutation.isPending || batchMutation.isPending;
   const outwardEntriesQuery = useOutwardEntriesQuery({
     enabled: Boolean(selectedPartyId) && !posQuery.isLoading && !posQuery.isError,
     organizationId: selectedPartyId,
     limit: 500,
+    refetchOnMount: 'always',
     searchAll: true,
     excludeInvoiced: !poMode,
   });
@@ -225,6 +226,7 @@ export default function CreateInvoicePage() {
       toast.success('Draft invoice created successfully!');
       navigate(`/billing/invoice/${invoice.id}/edit`);
     } catch (error) {
+      void availabilityQuery.refetch();
       const message =
         error instanceof Error ? error.message : 'Failed to create invoice draft';
       if (poMode) {
@@ -363,9 +365,9 @@ export default function CreateInvoicePage() {
                               .filter((outward) => !(field.value ?? []).includes(outward.id))
                               .map((outward) => {
                                 const availability = availabilityQuery.data?.outwards[outward.id];
-                                const isFullyBilled = poMode && availability?.available === 0;
+                                const isFullyBilled = availability?.available === 0;
                                 return <ListBox.Item key={outward.id} id={outward.id} isDisabled={isFullyBilled} textValue={`Outward ${String(outward.outward_no ?? outward.id)} ${outward.outward_date ?? ''}`}>
-                                  {String(outward.outward_no ?? outward.id)}{outward.outward_date ? ` · ${outward.outward_date}` : ''}{poMode && availability ? ` · ${availability.available} available · ${availability.reserved} in drafts · ${availability.invoiced} invoiced` : ''}{isFullyBilled ? ' · Fully billed' : ''}
+                                  {String(outward.outward_no ?? outward.id)}{outward.outward_date ? ` · ${outward.outward_date}` : ''}{availability ? ` · ${availability.available} available · ${availability.reserved} in drafts · ${availability.invoiced} invoiced` : ''}{isFullyBilled ? ' · No available items' : ''}
                                   <ListBox.ItemIndicator />
                                 </ListBox.Item>;
                               })}
@@ -467,6 +469,10 @@ export default function CreateInvoicePage() {
                 </FormField>}
               </div>
 
+              {!poMode && (watch('outward_ids') ?? []).length > 0 && <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-slate-700">
+                <p>Only available items will be added. Items already invoiced or reserved in drafts are excluded.</p>
+                {(watch('outward_ids') ?? []).map(id => { const availability = availabilityQuery.data?.outwards[id]; return availability ? <p key={id}>Outward {getOutwardNumbers([id])[0] || id}: {availability.available} available · {availability.reserved} in drafts · {availability.invoiced} invoiced</p> : null; })}
+              </div>}
               {poMode && <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-slate-700">
                 <strong>PO invoice drafts</strong> · {posQuery.data?.items.filter(po => po.status === 'active').length} active PO groups. Selected items will be allocated using the customer’s Rate Card mappings and reviewed in separate invoice tabs.
                 {!posQuery.data?.items.some(po => po.status === 'active') && <p className="mt-1 text-amber-700">No active PO. Open or create a PO on the Rate Card first.</p>}

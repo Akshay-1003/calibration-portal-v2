@@ -49,6 +49,7 @@ const updateOutwardListCaches = (
 interface UseOutwardEntriesQueryOptions {
   enabled?: boolean;
   staleTime?: number;
+  refetchOnMount?: boolean | 'always';
   organizationId?: string;
   page?: number;
   limit?: number;
@@ -100,7 +101,7 @@ export function usePaginatedOutwardEntriesQuery(options?: UseOutwardEntriesQuery
     staleTime: options?.staleTime ?? 5 * 60 * 1000, // 5 minutes default
     gcTime: 30 * 60 * 1000,
     enabled: options?.enabled ?? true,
-    refetchOnMount: false,
+    refetchOnMount: options?.refetchOnMount ?? false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     placeholderData: (previousData) => previousData,

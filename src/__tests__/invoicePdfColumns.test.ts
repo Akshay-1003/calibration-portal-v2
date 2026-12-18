@@ -19,7 +19,7 @@ describe('invoice PDF service columns', () => {
   });
 
   it('hides an empty repair column and reallocates its width to gauge and identification', () => {
-    const columns = getInvoicePdfTableColumns(DEFAULT_INVOICE_PDF_COLUMNS, [{ repair_new: 0 }]);
+    const columns = getInvoicePdfTableColumns(undefined, [{ repair_new: 0 }]);
     const byKey = Object.fromEntries(columns.map((column) => [column.key, Number.parseFloat(column.width)]));
 
     expect(columns.some((column) => column.key === 'repair_new')).toBe(false);

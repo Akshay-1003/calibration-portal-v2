@@ -338,6 +338,10 @@ export interface CertificateGaugeData {
 
 // Combined gauge data structure with detailed gauge info and basic gauge data
 export interface CombinedGaugeData {
+  revision?: number;
+  expected_revision?: number;
+  correction_reason?: string;
+  pending_correction?: { reason: string } | null;
   // Main gauge fields (from FetchInwardedGaugeByGaugeId)
   archived?: boolean;
   calibration_done_under: string;

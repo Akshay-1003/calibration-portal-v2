@@ -1,3 +1,4 @@
+import { useAuthStore } from "../auth/store/authStore";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { queryKeys } from "../../hooks/queries/queryKeys";
@@ -40,8 +41,10 @@ export function useUpdateOrganizationNotificationSettings() {
 }
 
 export function useAdminNotifications(options?: { unreadOnly?: boolean; limit?: number }) {
+  const organizationId = useAuthStore(state => state.user?.organization_id);
   return useQuery({
-    queryKey: queryKeys.notifications.admin(options),
+    queryKey: [...queryKeys.notifications.admin(options), organizationId],
+    enabled: Boolean(organizationId),
     queryFn: () =>
       notificationApi.getAdminNotifications({
         unread_only: options?.unreadOnly,

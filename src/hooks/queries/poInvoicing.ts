@@ -78,5 +78,6 @@ export interface OutwardBillingAvailability {
 }
 export function useBillingAvailability(customerId?: string) {
   return useQuery({ queryKey: ['billing-availability', customerId], enabled: Boolean(customerId),
+    staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: true,
     queryFn: async () => unwrap(await apiClient.getApiResponse<{ outwards: Record<string, OutwardBillingAvailability> }>(`/customers/${customerId}/billing-availability`)) });
 }

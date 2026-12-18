@@ -379,10 +379,11 @@ const numberToWords = (num: number): string => {
 };
 
 export const InvoicePDFDocument: React.FC<{ data: InvoiceData }> = ({ data }) => {
-  const displayRows = buildInvoicePdfDisplayRows(data.items);
+  const displayRows = buildInvoicePdfDisplayRows(data.items, { quotationMode: data.invoice_type === 'quotation' });
   const amountInWords = `${numberToWords(Math.round(data.rounded_off_total))} RUPEES ONLY`;
   const tableColumns = getInvoicePdfTableColumns(data.pdf_columns, data.items, {
     autoEnableServiceColumns: !data.pdf_columns_user_configured,
+    quotationMode: data.invoice_type === 'quotation',
   });
   const serviceTotals = getInvoicePdfServiceTotals(displayRows);
   const totalsRows = buildInvoiceSummaryRows(data, displayRows);
@@ -415,9 +416,9 @@ export const InvoicePDFDocument: React.FC<{ data: InvoiceData }> = ({ data }) =>
       case 'qty':
         return String(item.qty);
       case 'rate':
-        return formatCurrency(item.amount);
+        return formatCurrency(item.unit_price ?? item.amount);
       case 'discount':
-        return item.discount_amount ? formatCurrency(item.discount_amount) : '-';
+        return item.discount_percentage !== undefined ? `${formatCurrency(item.discount_percentage)}%` : item.discount_amount ? formatCurrency(item.discount_amount) : '-';
       case 'amount':
         return formatCurrency(item.amount);
       default:
@@ -482,8 +483,9 @@ export const InvoicePDFDocument: React.FC<{ data: InvoiceData }> = ({ data }) =>
                   {[
                     ['INVOICE NO. :', data.invoice_number || '-'],
                     ['DATE :', formatDate(data.billing_date)],
-                    ['ORDER NO. :', data.order_number || '-'],
-                    ['ORDER DATE :', formatDate(data.order_date)],
+                    ...(data.invoice_type === 'quotation'
+                    ? [['QUOTATION NO. :', data.quotation_number || '-'], ['QUOTATION DATE :', formatDate(data.quotation_date)]]
+                    : [['ORDER NO. :', data.order_number || '-'], ['ORDER DATE :', formatDate(data.order_date)]]),
                   ].map(([label, value]) => (
                     <View key={String(label)} style={styles.metaRow}>
                       <Text style={styles.metaLabel}>{label}</Text>

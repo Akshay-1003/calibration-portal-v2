@@ -10,6 +10,7 @@ type RateRangeLike = {
 
 export type InvoiceRateCardEntry = {
   price_list_item_id?: string | null;
+  range_unit?: string | null;
   rate_type?: string | null;
   range?: RateRangeLike | number | string | null;
   basic_size?: number | string | null;
@@ -170,6 +171,20 @@ const isEntryForProcess = (entry: InvoiceRateCardEntry, hsnCode: string) => {
   return process === "repair" ? isServiceRate : !isServiceRate;
 };
 
+const entryMatchesUnits = (entry: InvoiceRateCardEntry, gaugeItem: InvoiceTableGaugeItem) => {
+  const normalizeUnit = (value: unknown) => {
+    const text = normalizeText(value).replace(/[µμ]/g, 'u');
+    return ({ micron: 'um', microns: 'um', inch: 'in', inches: 'in' } as Record<string, string>)[text] || text;
+  };
+  const measureUnit = normalizeUnit(entry.range_unit);
+  if (measureUnit && !measureUnit.startsWith('rs/') && measureUnit !== normalizeUnit(gaugeItem.unit)) return false;
+  if (entry.least_count != null) {
+    const specs = isRecord(gaugeItem.specifications) ? gaugeItem.specifications : {};
+    if (toNumber(entry.least_count) !== toNumber(specs.least_count)) return false;
+  }
+  return true;
+};
+
 const rangesContain = (rateRange: RateRangeLike, measurement: MeasurementSpec) => {
   const rateMin = toNumber(rateRange.min);
   const rateMax = toNumber(rateRange.max);
@@ -255,6 +270,7 @@ export const findInvoiceRateCardEntry = (
     rateCard[gaugeId].filter(
       (entry) =>
         isEntryForProcess(entry, hsnCode) &&
+        entryMatchesUnits(entry, gaugeItem) &&
         entryMatchesMeasurement(entry, measurement),
     ),
   );

@@ -1,3 +1,5 @@
+import { InwardIntegrityPanel } from "../../../components/form/InwardIntegrityPanel";
+import { inwardCreationKey } from "../../../utils/inwardCreationKey";
 import { useParams, useNavigate } from "react-router-dom";
 import { lazy, Suspense, useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useInwardGaugeStore } from "../../../store/inwardGaugeStore";
@@ -179,6 +181,8 @@ export default function RegisterGaugePage() {
   const [selectedKey, setSelectedKey] = useState<"addNewGauge" | "addExistingGauges" | "addDataSaveGauges">("addNewGauge");
   const [isEditing, setIsEditing] = useState(false);
   const [editingFlowType, setEditingFlowType] = useState<GaugeFlowType>("calibration");
+  const [editingRevision, setEditingRevision] = useState<number | undefined>();
+  const [correctionReason, setCorrectionReason] = useState("");
   const [editingGaugeId, setEditingGaugeId] = useState<string | null>(null);
   const [gaugeIdToDelete, setGaugeIdToDelete] = useState<string | null>(null);
   const [deleteFlowType, setDeleteFlowType] = useState<GaugeFlowType>("calibration");
@@ -314,6 +318,9 @@ export default function RegisterGaugePage() {
     setFormRenderKey((prev) => prev + 1);
   }, []);
 
+  // Transaction-level defaults and saved drafts must not cross inward routes.
+  useEffect(() => { resetFormState(); }, [inwardId, resetFormState]);
+
   const handleFormClose = useCallback(() => {
     const wasEditing = isEditing;
     resetFormState();
@@ -386,7 +393,7 @@ export default function RegisterGaugePage() {
             classification: "none" | "exact" | "possible";
             candidates: GaugeDuplicateCandidate[];
             confirmation_token?: string;
-          }>("/gauge/duplicates/check", payload);
+          }>("/gauge/duplicates/check", payload, { headers: { "Idempotency-Key": inwardCreationKey(inwardId, payload) } });
           if (duplicateResult.classification !== "none" && duplicateResult.candidates.length) {
             setDuplicateReview({
               classification: duplicateResult.classification,
@@ -405,7 +412,7 @@ export default function RegisterGaugePage() {
           const result = await updateInwardGaugeInState(
             inwardId,
             editingGaugeId,
-            payload,
+            { ...payload, expected_revision: editingRevision, correction_reason: correctionReason },
             process === "data_save" || editingFlowType === "data_save" ? "data_save" : "calibration"
           );
           if (!result) {
@@ -447,7 +454,7 @@ export default function RegisterGaugePage() {
         }
 
         // Reset form state ONLY on success
-        resetFormState();
+        if (isEditing || shouldMapExistingGauge) resetFormState();
         setFormSubmitted(true);
       } catch (error) {
         // Extract meaningful error message
@@ -469,7 +476,7 @@ export default function RegisterGaugePage() {
       convertSpecifications,
       inwardId,
       isEditing,
-      editingGaugeId,
+      editingGaugeId, editingRevision, correctionReason,
       clientId,
       updateInwardGaugeInState,
       addInwardGaugeToState,
@@ -536,6 +543,7 @@ export default function RegisterGaugePage() {
     async (gaugeId: string) => {
       try {
         setIsEditing(true);
+        setEditingRevision(undefined); setCorrectionReason("");
 
         const gauge = await fetchInwardGaugeRecord(inwardId ?? "", gaugeId);
         if (!gauge) {
@@ -964,8 +972,9 @@ export default function RegisterGaugePage() {
                     </h3>
 
                   </div>
+                  {isEditing && editingFlowType !== "data_save" && <InwardIntegrityPanel recordId={editingGaugeId || undefined} inwardId={inwardId} editing key={editingGaugeId} onReason={setCorrectionReason} />}
                   <InwardGaugeForm
-                    key={formRenderKey}
+                    key={`${inwardId}-${formRenderKey}`}
                     ref={formRef}
                     onSubmit={onSubmit}
                     onCancel={handleFormClose}

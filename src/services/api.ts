@@ -70,7 +70,7 @@ const getApiErrorMessage = (errorData: any, fallbackMessage: string): string => 
         : fallbackMessage;
 
     if (firstError?.target === 'scope_master') {
-      return `${firstMessage} Enter only a plain numeric value in the specification field, for example 0.75185. Do not include tolerance text like (+0.00048).`;
+      return `${firstMessage} Check the gauge, range, unit, calibration location and scope validity.`;
     }
 
     return firstMessage;

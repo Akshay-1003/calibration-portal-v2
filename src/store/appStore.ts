@@ -106,6 +106,9 @@ export interface LinkedGauge {
 }
 
 export interface GaugeMaster {
+  gauge_class?: string;
+  unit?: string;
+  supported_units?: string[];
   id: string;
   name: string;
   certificate_type_id?: string;

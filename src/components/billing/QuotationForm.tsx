@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo } from 'react';
 import {
   Autocomplete,
   Button,
+  Checkbox,
   Input,
   Label,
   ListBox,
@@ -24,10 +25,6 @@ import {
 } from '../../utils/quotationMeasurement';
 import { toast } from 'sonner';
 import { useAccountDetailsQuery } from '../../hooks/queries/accountDetails';
-import {
-  DEFAULT_QUOTATION_HSN_SAC,
-  resolveQuotationRangeSize,
-} from '../../utils/quotationDocumentUtils';
 
 interface QuotationFormProps {
   onItemAdded?: () => void;
@@ -240,9 +237,10 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
       gauge_type: '',
       serial_number: '',
       make: '',
-      hsn_sac: DEFAULT_QUOTATION_HSN_SAC,
+      hsn_sac: '',
       quantity: '1',
       unit: 'mm',
+      unit_enabled: true,
       dimension_mode: 'range_only',
       range_from: '',
       range_to: '',
@@ -265,10 +263,11 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
   const selectedGaugeId = watch('gauge_id') || '';
   const gaugeInputValue = watch('gauge_name') || '';
   const gaugeTypeValue = watch('gauge_type') || '';
-  const hsnSacValue = watch('hsn_sac') || DEFAULT_QUOTATION_HSN_SAC;
+  const hsnSacValue = watch('hsn_sac') || '';
   const serialNumberValue = watch('serial_number') || '';
   const makeValue = watch('make') || '';
-  const unitValue = watch('unit') || 'mm';
+  const unitValue = watch('unit') ?? '';
+  const unitEnabled = watch('unit_enabled') !== false;
   const quantityValue = watch('quantity') || '1';
   const rangeFrom = watch('range_from') || '';
   const rangeTo = watch('range_to') || '';
@@ -414,16 +413,11 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
         setValue('gauge_type', selectedGauge.certificate_type_name || '', {
           shouldValidate: true,
         });
+        setValue('dimension_mode', inferQuotationDimensionMode(selectedGauge.certificate_type_name, selectedGauge.name), { shouldValidate: true });
         setValue('unit', selectedGauge.unit || 'mm', {
           shouldValidate: true,
           shouldDirty: true,
         });
-        if (selectedGauge.hsn_sac) {
-          setValue('hsn_sac', selectedGauge.hsn_sac, {
-            shouldValidate: true,
-            shouldDirty: true,
-          });
-        }
       }
       return;
     }
@@ -441,32 +435,6 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
     () => gaugeMasterList.find((g) => g.id === selectedGaugeId),
     [gaugeMasterList, selectedGaugeId],
   );
-
-  const inferredDimensionMode = useMemo(
-    () =>
-      inferQuotationDimensionMode(
-        selectedGauge?.certificate_type_name,
-        gaugeInputValue,
-      ),
-    [selectedGauge?.certificate_type_name, gaugeInputValue],
-  );
-
-  useEffect(() => {
-    if (dimensionMode !== inferredDimensionMode) {
-      setValue('dimension_mode', inferredDimensionMode, {
-        shouldValidate: true,
-      });
-    }
-
-    if (inferredDimensionMode === 'range_only') {
-      setValue('basic_size', '', { shouldValidate: true });
-    }
-
-    if (inferredDimensionMode === 'basic_size_only') {
-      setValue('range_from', '', { shouldValidate: true });
-      setValue('range_to', '', { shouldValidate: true });
-    }
-  }, [dimensionMode, inferredDimensionMode, setValue]);
 
   useEffect(() => {
     if (!selectedBillingFirm || billingFirmGst) {
@@ -528,13 +496,13 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
         gauge_id: normalizedGaugeId,
         gauge_name: formData.gauge_name.trim(),
         gauge_type: selectedGauge?.certificate_type_name || gaugeTypeValue,
-        unit: formData.unit?.trim() || selectedGauge?.unit || 'mm',
+        unit: formData.unit?.trim() || '',
       });
-      const resolvedRangeSize = resolveQuotationRangeSize({
-        rangeSize: payload.range_size,
-        specifications: selectedGauge?.specifications,
-        unit: payload.unit || selectedGauge?.unit || 'mm',
-      });
+      const resolvedRangeSize = payload.range_size;
+      const specifications = {
+        description: resolvedRangeSize,
+        quotation_dimension_mode: payload.dimension_mode,
+      };
 
       const createdItemId = addItemToQuotation({
         gauge_id: payload.gauge_id,
@@ -542,18 +510,15 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
         gauge_type: payload.gauge_type,
         serial_number: payload.serial_number,
         make: payload.make,
-        hsn_sac:
-          payload.hsn_sac ||
-          selectedGauge?.hsn_sac ||
-          DEFAULT_QUOTATION_HSN_SAC,
+        hsn_sac: payload.hsn_sac || '',
         quantity: payload.quantity,
         dimension_mode: payload.dimension_mode,
         range_from: payload.range_from,
         range_to: payload.range_to,
         basic_size: payload.basic_size,
         range_size: resolvedRangeSize,
-        specifications: selectedGauge?.specifications,
-        unit: payload.unit || selectedGauge?.unit || 'mm',
+        specifications,
+        unit: payload.unit ?? '',
         base_price: payload.base_price,
         discount_type: payload.discount_type,
         discount_value: payload.discount_value,
@@ -570,9 +535,10 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
         gauge_type: '',
         serial_number: '',
         make: '',
-        hsn_sac: DEFAULT_QUOTATION_HSN_SAC,
+        hsn_sac: '',
         quantity: '1',
         unit: 'mm',
+        unit_enabled: true,
         dimension_mode: 'range_only',
         range_from: '',
         range_to: '',
@@ -856,7 +822,13 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                 labelPlacement="outside"
                 classNames={INPUT_CLASS_NAMES}
               />
+            <div className="flex flex-col gap-2">
+              <Checkbox isSelected={unitEnabled} onChange={(enabled) => setValue('unit_enabled', enabled, { shouldDirty: true })}>
+                <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                <Checkbox.Content>Include unit</Checkbox.Content>
+              </Checkbox>
             <QuotationField
+                isDisabled={!unitEnabled}
                 label="Unit"
                 placeholder="mm"
                 value={unitValue}
@@ -869,6 +841,27 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                 labelPlacement="outside"
                 classNames={INPUT_CLASS_NAMES}
               />
+            </div>
+            </div>
+
+            <div className="flex max-w-sm flex-col gap-2">
+              <Label>Specification Type</Label>
+              <Select aria-label="Specification Type" selectedKey={dimensionMode}
+                onSelectionChange={key => {
+                  if (!['range_only', 'basic_size_only', 'range_and_basic_size', 'free_text'].includes(String(key))) return;
+                  setValue('dimension_mode', key as QuotationItemFormData['dimension_mode'], { shouldValidate: true, shouldDirty: true });
+                  setValue('range_from', '', { shouldValidate: true });
+                  setValue('range_to', '', { shouldValidate: true });
+                  setValue('basic_size', '', { shouldValidate: true });
+                }}>
+                <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
+                <Select.Popover><ListBox>
+                  <ListBox.Item id="range_only">Range<ListBox.ItemIndicator /></ListBox.Item>
+                  <ListBox.Item id="basic_size_only">Basic Size<ListBox.ItemIndicator /></ListBox.Item>
+                  <ListBox.Item id="range_and_basic_size">Range &amp; Basic Size<ListBox.ItemIndicator /></ListBox.Item>
+                  <ListBox.Item id="free_text">Other (Free Text)<ListBox.ItemIndicator /></ListBox.Item>
+                </ListBox></Select.Popover>
+              </Select>
             </div>
 
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-6">
@@ -921,7 +914,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                     errorMessage={errors.range_from?.message}
                     labelPlacement="outside"
                     type="number"
-                    step="0.01"
+                    step="any"
                     min="0"
                     classNames={INPUT_CLASS_NAMES}
                   />
@@ -940,16 +933,16 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                     errorMessage={errors.range_to?.message}
                     labelPlacement="outside"
                     type="number"
-                    step="0.01"
+                    step="any"
                     min="0"
                     classNames={INPUT_CLASS_NAMES}
                   />
                 </>
               ) : null}
-              {showBasicSizeField ? (
+              {showBasicSizeField || dimensionMode === 'free_text' ? (
             <QuotationField
-                  label="Basic Size "
-                  placeholder="Enter basic size"
+                  label={dimensionMode === 'free_text' ? 'Specification' : 'Basic Size'}
+                  placeholder={dimensionMode === 'free_text' ? 'e.g. Ra 0.0008–0.2500, set of 6' : 'Enter basic size'}
                   value={basicSize}
                   onChange={(e) =>
                     setValue('basic_size', e.target.value, {

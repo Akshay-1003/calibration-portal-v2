@@ -243,3 +243,16 @@ describe("rate card invoice lookup", () => {
     expect(getInvoiceRateCardRate(rateCard, gauge, "998347")).toBe("1250");
   });
 });
+
+
+it('keeps invoice-created rates separate by measurement unit, least count and service', () => {
+  const rates = { 'gauge-1': [
+    { rate_type: 'flat', range: { min: 0, max: 150 }, range_unit: 'in', unit: 'rs/unit', rate: 99 },
+    { rate_type: 'service', range: { min: 0, max: 150 }, range_unit: 'mm', unit: 'rs/unit', rate: 400 },
+    { rate_type: 'flat', range: { min: 0, max: 150 }, range_unit: 'mm', unit: 'rs/unit', least_count: 0.01, rate: 250 },
+  ] };
+  const gauge = baseGauge({ unit: 'mm', specifications: { basic_size: 50, least_count: 0.01 } });
+  expect(getInvoiceRateCardPricing(rates, gauge, '998346')?.netRate).toBe(250);
+  expect(getInvoiceRateCardPricing(rates, gauge, '998729')?.netRate).toBe(400);
+  expect(getInvoiceRateCardPricing(rates, { ...gauge, specifications: { basic_size: 50, least_count: 0.001 } }, '998346')).toBeNull();
+});

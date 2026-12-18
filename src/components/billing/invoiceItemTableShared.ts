@@ -49,11 +49,24 @@ export interface InvoiceItemHSN {
 }
 
 export type EditableGaugeField =
+  | "master_gauge_name"
   | "identification_number"
   | "inward_gauge_lab_id"
   | "specification";
 
 export interface InvoiceTableGaugeItem {
+  item_kind?: 'custom';
+  quotation_label?: string;
+  gauge_name?: string;
+  serial_number?: string;
+  make?: string;
+  range_from?: number | string;
+  range_to?: number | string;
+  basic_size?: string;
+  range_size?: string;
+  unit?: string;
+  quotation_snapshot?: Record<string, unknown>;
+
   id: string;
   inward_id?: string;
   gauge_inward_id?: string;
@@ -70,8 +83,7 @@ export interface InvoiceTableGaugeItem {
   specifications?: Record<string, unknown> | string | null;
   master_gauge_id?: string;
   price_list_item_id?: string;
-  source_type?: "outward" | "inward" | "manual" | "repair";
-  unit?: string;
+  source_type?: "outward" | "inward" | "manual" | "quotation" | "repair";
   instrument_quantity?: number;
 }
 

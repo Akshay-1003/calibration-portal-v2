@@ -8,7 +8,7 @@ const numericString = (fieldLabel: string) =>
     .string()
     .trim()
     .min(1, `${fieldLabel} is required`)
-    .refine((value) => !Number.isNaN(Number(value)), {
+    .refine((value) => Number.isFinite(Number(value)), {
       message: `${fieldLabel} must be a valid number`,
     });
 
@@ -16,11 +16,12 @@ const optionalNumericString = z
   .string()
   .optional()
   .or(z.literal(''))
-  .refine((value) => value === '' || !Number.isNaN(Number(value)), {
+  .refine((value) => value === undefined || value === '' || Number.isFinite(Number(value)), {
     message: 'Please enter a valid number',
   });
 
 export const quotationDimensionModeSchema = z.enum([
+  'free_text',
   'range_only',
   'basic_size_only',
   'range_and_basic_size',
@@ -36,6 +37,7 @@ export const quotationItemFormSchema = z
     hsn_sac: optionalString,
     quantity: numericString('Quantity'),
     unit: optionalString,
+    unit_enabled: z.boolean().optional(),
     dimension_mode: quotationDimensionModeSchema,
     range_from: optionalNumericString,
     range_to: optionalNumericString,
@@ -97,13 +99,14 @@ export const quotationItemFormSchema = z
     }
 
     if (
+      data.dimension_mode === 'free_text' ||
       data.dimension_mode === 'basic_size_only' ||
       data.dimension_mode === 'range_and_basic_size'
     ) {
       if (!hasBasicSize) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: 'Basic Size is required',
+          message: data.dimension_mode === 'free_text' ? 'Specification is required' : 'Basic Size is required',
           path: ['basic_size'],
         });
       }
@@ -163,6 +166,10 @@ export type QuotationItemPayload = z.output<typeof quotationItemPayloadSchema>;
 export const buildQuotationItemPayload = (
   data: QuotationItemFormData,
 ): QuotationItemPayload => {
+  const usesRange = data.dimension_mode === 'range_only' || data.dimension_mode === 'range_and_basic_size';
+  const rangeFrom = usesRange && data.range_from !== undefined && data.range_from !== '' ? Number(data.range_from) : undefined;
+  const rangeTo = usesRange && data.range_to !== undefined && data.range_to !== '' ? Number(data.range_to) : undefined;
+  const basicSize = data.dimension_mode === 'range_only' ? undefined : data.basic_size?.trim() || undefined;
   const payload = {
     gauge_id: data.gauge_id?.trim() || '',
     gauge_name: data.gauge_name.trim(),
@@ -171,28 +178,13 @@ export const buildQuotationItemPayload = (
     make: data.make?.trim() || undefined,
     hsn_sac: data.hsn_sac?.trim() || undefined,
     quantity: Number(data.quantity),
-    unit: data.unit?.trim() || undefined,
+    unit: data.unit_enabled === false ? '' : data.unit?.trim() || '',
     dimension_mode: data.dimension_mode,
-    range_from:
-      data.range_from !== undefined && data.range_from !== ''
-        ? Number(data.range_from)
-        : undefined,
-    range_to:
-      data.range_to !== undefined && data.range_to !== ''
-        ? Number(data.range_to)
-        : undefined,
-    basic_size: data.basic_size?.trim() || undefined,
+    range_from: rangeFrom,
+    range_to: rangeTo,
+    basic_size: basicSize,
     range_size: buildQuotationRangeLabel({
-      dimension_mode: data.dimension_mode,
-      range_from:
-        data.range_from !== undefined && data.range_from !== ''
-          ? Number(data.range_from)
-          : undefined,
-      range_to:
-        data.range_to !== undefined && data.range_to !== ''
-          ? Number(data.range_to)
-          : undefined,
-      basic_size: data.basic_size?.trim() || undefined,
+      dimension_mode: data.dimension_mode, range_from: rangeFrom, range_to: rangeTo, basic_size: basicSize,
     }),
     base_price: Number(data.base_price),
     discount_type: data.discount_type === 'none' ? null : data.discount_type,

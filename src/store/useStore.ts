@@ -65,6 +65,9 @@ export interface CertificateType {
 }
 
 export interface GaugeMaster {
+  gauge_class?: string;
+  unit?: string;
+  supported_units?: string[];
     id: string;
     name: string;
     is_standard_no: string;

@@ -10,7 +10,9 @@ import DirectInputs from "./DirectMethod";
 import SpecTable from "./SepcTable";
 import { fixedTo4Digit } from "../../../utils/formathelper";
 import SpecificationReadOnlyField from "../../specifications/SpecificationReadOnlyField";
+import { useISO286Options, isGradeAvailable, type ISO286Result } from "../../../services/iso286";
 interface SpecificationData {
+    iso286?: ISO286Result;
     range?: {
         min?: number | string;
         max?: number | string;
@@ -53,6 +55,7 @@ type DirectPayload = { method: "direct_go_no_go"; inputs: { go: number; no_go: n
 type SpecPayload = TolerancePayload | GradePayload | DirectPayload;
 
 interface ApiSpecResponse {
+    iso286?: ISO286Result;
     go?: { basic_size: number; specification_limit_max: number; specification_limit_min: number; wear_limit?: number };
     no_go?: { basic_size: number; specification_limit_max: number; specification_limit_min: number };
     inputs?: { inputs: { basic_size: number; lower_tolerance: number } };
@@ -144,6 +147,8 @@ const LimitGuageTable: React.FC<LimitGuageTableProps> = ({
     const watchedInputs = useWatch({ control, name: "specifications.inputs.inputs" }) as NonNullable<SpecificationData["inputs"]>["inputs"] | undefined;
     const method = specifications?.inputs?.method ?? isMethod ?? "";
 
+    const gradeOptions = useISO286Options(method === "grade" && !readOnly);
+
     const previousPayloadRef = useRef<string>("");
     const isInitializingRef = useRef<boolean>(true);
     const hasExistingSpecsRef = useRef<boolean>(false);
@@ -162,8 +167,54 @@ const LimitGuageTable: React.FC<LimitGuageTableProps> = ({
         return undefined;
     }, [gaugeType]);
 
+    const [gradeLoading, setGradeLoading] = useState(false);
+    const [gradeError, setGradeError] = useState<string | null>(null);
+    const gradeRequestRef = useRef(0);
+    const gradeInteractionRef = useRef(false);
+    const latestDiameterType = useRef(diameterType);
+    latestDiameterType.current = diameterType;
+    const clearGradeResult = useCallback(() => {
+        gradeRequestRef.current += 1;
+        previousPayloadRef.current = "";
+        setGradeLoading(false);
+        setGradeError(null);
+        setValue("specifications.go", undefined);
+        setValue("specifications.no_go", undefined);
+        setValue("specifications.iso286", undefined);
+    }, [setValue]);
+    const onGradeInteraction = useCallback(() => {
+        userInteractionRef.current = true;
+        gradeInteractionRef.current = true;
+        clearGradeResult();
+    }, [clearGradeResult]);
+
+    const gradeContextRef = useRef({ unit, diameterType });
+    useEffect(() => {
+        const previous = gradeContextRef.current;
+        gradeContextRef.current = { unit, diameterType };
+        if (!readOnly && method === "grade" && (previous.unit !== unit || previous.diameterType !== diameterType)) onGradeInteraction();
+    }, [unit, diameterType, method, readOnly, onGradeInteraction]);
+
     /* --- API call --- */
     const rawCallApi = useCallback(async (payload: SpecPayload, options?: CalculationRequestOptions) => {
+        const isGrade = payload.method === "grade";
+        const matchesCurrentGrade = () => {
+            if (payload.method !== "grade") return true;
+            const current = getValues("specifications.inputs");
+            return (current?.method ?? isMethod) === "grade" &&
+                Number(current?.inputs?.diameter) === payload.inputs.diameter &&
+                current?.inputs?.grade === payload.inputs.grade &&
+                String(getValues("unit") || "mm").trim().toLowerCase() === "mm" &&
+                latestDiameterType.current === diameterType;
+        };
+        if (isGrade && !matchesCurrentGrade()) return;
+        const requestId = isGrade ? ++gradeRequestRef.current : gradeRequestRef.current;
+        const isCurrent = () => requestId === gradeRequestRef.current && matchesCurrentGrade();
+        if (isGrade) {
+            previousPayloadRef.current = JSON.stringify(payload);
+            setGradeLoading(true);
+            setGradeError(null);
+        }
         try {
             // Add diameter_type to payload if not already present
             const payloadWithDiameterType = diameterType
@@ -171,6 +222,12 @@ const LimitGuageTable: React.FC<LimitGuageTableProps> = ({
                 : payload;
 
             const resp = await apiClient.post("/od-limit/specifications", payloadWithDiameterType) as ApiSpecResponse;
+            if (!isCurrent()) return;
+            if (isGrade && (!resp.go || !resp.no_go || !resp.iso286 ||
+                !Number.isFinite(resp.go.wear_limit) || !Object.values(resp.go).every(Number.isFinite) || !Object.values(resp.no_go).every(Number.isFinite))) {
+                throw new Error("The Specifications API did not return complete ISO Grade limits.");
+            }
+            setValue("specifications.iso286", isGrade ? resp.iso286 : undefined);
             if (resp?.go) {
                 setValue("specifications.go" as const, {
                     basic_size: fixedNumber(resp.go.basic_size),
@@ -192,10 +249,21 @@ const LimitGuageTable: React.FC<LimitGuageTableProps> = ({
                 toast.success("✅ Table refreshed with backend calculation");
             }
         } catch (err) {
-            console.error("Calculation API error", err);
-            toast.error("Calculation failed. Try again.");
+            if (!isCurrent()) return;
+            previousPayloadRef.current = "";
+            const message = err instanceof Error ? err.message : "Calculation failed. Try again.";
+            if (isGrade) {
+                setGradeError(message);
+                setValue("specifications.go", undefined);
+                setValue("specifications.no_go", undefined);
+                setValue("specifications.iso286", undefined);
+            } else {
+                toast.error("Calculation failed. Try again.");
+            }
+        } finally {
+            if (isGrade && isCurrent()) setGradeLoading(false);
         }
-    }, [setValue, diameterType]);
+    }, [setValue, diameterType, getValues, isMethod]);
 
     const getPayloadKey = useCallback((payload: SpecPayload) => {
         return JSON.stringify(payload);
@@ -269,7 +337,7 @@ const LimitGuageTable: React.FC<LimitGuageTableProps> = ({
     useEffect(() => {
         if (readOnly) return;
         // GUARD 1: Don't call API during initialization, submission, or programmatic updates
-        if (isProgrammatic?.current || isSubmitting || isInitializingRef.current) {
+        if (isProgrammatic?.current || isSubmitting || (isInitializingRef.current && !(method === "grade" && gradeInteractionRef.current))) {
             return;
         }
 
@@ -303,7 +371,7 @@ const LimitGuageTable: React.FC<LimitGuageTableProps> = ({
         } else if (method === "grade") {
             const diameter = watchedInputs?.diameter;
             const grade = watchedInputs?.grade;
-            if (isValidCompleteNumber(diameter) && grade) {
+            if (isValidCompleteNumber(diameter) && Number(diameter) > 0 && grade && unit.trim().toLowerCase() === "mm" && isGradeAvailable(gradeOptions.data, grade, Number(diameter))) {
                 const payload: GradePayload = {
                     method: "grade",
                     inputs: {
@@ -335,7 +403,7 @@ const LimitGuageTable: React.FC<LimitGuageTableProps> = ({
                 debouncedDirectCall(payload);
             }
         }
-    }, [watchedInputs, method, debouncedApiCall, debouncedDirectCall, isProgrammatic, isSubmitting, diameterType, readOnly]);
+    }, [watchedInputs, method, debouncedApiCall, debouncedDirectCall, isProgrammatic, isSubmitting, diameterType, readOnly, unit, gradeOptions.data]);
 
     /* --- manual calculate handler used by ToleranceInputs -> calls API immediately --- */
     const handleManualCalculate = useCallback(async () => {
@@ -475,7 +543,7 @@ const LimitGuageTable: React.FC<LimitGuageTableProps> = ({
                 value: inputs?.lower_tolerance,
             },
             {
-                label: `Diameter (${unit})`,
+                label: `Nominal Diameter (${unit})`,
                 value: inputs?.diameter,
             },
             {
@@ -521,6 +589,7 @@ const LimitGuageTable: React.FC<LimitGuageTableProps> = ({
                 <Select
                     value={method}
                     onValueChange={(v: string | null) => {
+                        if (method === "grade" || v === "grade") onGradeInteraction();
                         userInteractionRef.current = true;
                         setValue("specifications.inputs.method" as const, v ?? "");
                         if (v === "direct_go_no_go") toast.info("Direct method chosen; enter Go and No Go sizes.");
@@ -538,10 +607,13 @@ const LimitGuageTable: React.FC<LimitGuageTableProps> = ({
             {method === "grade" && <GradeInputs
                 watchedInputs={watchedInputs as any}
                 setValue={setValue}
-                onUserInteraction={() => { userInteractionRef.current = true; }}
+                onUserInteraction={onGradeInteraction}
+                onManualCalculate={async () => { await handleManualCalculate(); }}
+                loading={gradeLoading}
+                error={gradeError}
             />}
 
-            {(method === "tolerance" || method === "direct_go_no_go") && (
+            {(method === "grade" || method === "tolerance" || method === "direct_go_no_go") && (
                 <>
                     {method === "tolerance" && (
                         <ToleranceInputs
@@ -569,7 +641,7 @@ const LimitGuageTable: React.FC<LimitGuageTableProps> = ({
                                 dataColumns={dataColumns}
                                 getColumnDisplayName={getColumnDisplayName}
                                 getPlaceholderText={getPlaceholderText}
-                                editable={method !== "direct_go_no_go"}
+                                editable={method === "tolerance"}
                                 errors={tableErrors}
                             />
                         </div>

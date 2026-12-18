@@ -1,4 +1,5 @@
 export type QuotationDimensionMode =
+  | 'free_text'
   | 'range_only'
   | 'basic_size_only'
   | 'range_and_basic_size';
@@ -65,7 +66,7 @@ export const buildQuotationRangeLabel = ({
   const formattedTo = formatNumericValue(range_to);
   const formattedBasicSize = basic_size?.trim() || '';
 
-  if (dimension_mode === 'basic_size_only') {
+  if (dimension_mode === 'basic_size_only' || dimension_mode === 'free_text') {
     return formattedBasicSize;
   }
 

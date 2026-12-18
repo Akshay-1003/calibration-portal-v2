@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   Document,
-  Image,
   Page,
   StyleSheet,
   Text,
@@ -26,10 +25,6 @@ const COLORS = {
 };
 
 const DEFAULT_COMPANY_NAME = 'VIKRAMADITYA METROLOGY CENTER LLP';
-const LOGO_SRC =
-  typeof window !== 'undefined'
-    ? `${window.location.origin}/images/logo/VmcLogo.png`
-    : '/images/logo/VmcLogo.png';
 const ITEMS_PER_PAGE = 7;
 
 type PartyDetail = {
@@ -72,10 +67,15 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     justifyContent: 'flex-start',
   },
-  logo: {
-    width: 145,
-    height: 58,
-    objectFit: 'contain',
+  companyName: {
+    fontSize: 13,
+    fontWeight: 'bold',
+    marginBottom: 4,
+  },
+  companyDetail: {
+    fontSize: 8,
+    lineHeight: 1.35,
+    marginBottom: 2,
   },
   meta: {
     width: '42%',
@@ -752,7 +752,12 @@ export const QuotationPDFDocument: React.FC<{ data: Quotation }> = ({
             <View style={styles.pageContent}>
               <View style={styles.header}>
                 <View style={styles.brand}>
-                  <Image src={LOGO_SRC} style={styles.logo} />
+                  <Text style={styles.companyName}>{companyName}</Text>
+                  {senderDetails.filter((detail) => detail.label !== 'Firm:' && detail.value !== '-').map((detail) => (
+                    <Text key={detail.label} style={styles.companyDetail}>
+                      {detail.label === 'Address:' ? detail.value : `${detail.label} ${detail.value}`}
+                    </Text>
+                  ))}
                 </View>
 
                 <View style={styles.meta}>

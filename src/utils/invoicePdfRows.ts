@@ -21,11 +21,12 @@ const joinHsnCodes = (items: InvoiceItem[]) => {
   ].filter(Boolean);
   const uniqueCodes = Array.from(new Set(hsnCodes));
 
-  return uniqueCodes.length > 0 ? uniqueCodes.join(' | ') : '-';
+  const fallbackCodes = Array.from(new Set(items.map(item => normalizeHsn(item.hsn)).filter(Boolean)));
+  return (uniqueCodes.length ? uniqueCodes : fallbackCodes).join(' | ') || '-';
 };
 
 /** Project persisted billing components into the approved one-row-per-instrument PDF layout. */
-export const buildInvoicePdfDisplayRows = (items: InvoiceItem[]): InvoicePdfDisplayRow[] => {
+export const buildInvoicePdfDisplayRows = (items: InvoiceItem[], options?: { quotationMode?: boolean }): InvoicePdfDisplayRow[] => {
   const groups = new Map<string, InvoiceItem[]>();
   items.forEach((item) => {
     const key = item.group_key || `${item.gauge_name}|${item.identification_number}|${item.specification}`;
@@ -36,18 +37,18 @@ export const buildInvoicePdfDisplayRows = (items: InvoiceItem[]): InvoicePdfDisp
     const first = group[0];
     const calibrationRate = group.reduce((sum, item) => sum + Number(item.calibration_charge || 0), 0);
     const repairRate = group.reduce((sum, item) => sum + Number(item.repair_new || 0), 0);
-    const amount = group.reduce((sum, item) => sum + Number(item.amount || 0) + Number(item.discount_amount || 0), 0);
+    const amount = group.reduce((sum, item) => sum + Number(item.amount || 0) + ((options?.quotationMode || first.product_item) ? 0 : Number(item.discount_amount || 0)), 0);
 
     return {
       ...first,
       sr_no: groupIndex + 1,
       gauge_name: first.gauge_name?.split('\n')[0] || '-',
-      qty: first.instrument_quantity || 1,
+      qty: first.instrument_quantity || (options?.quotationMode ? first.qty : 1) || 1,
       hsn: joinHsnCodes(group),
       repair_new: repairRate,
       calibration_charge: calibrationRate,
       amount,
-      discount_amount: 0,
+      discount_amount: options?.quotationMode || first.product_item ? group.reduce((sum, item) => sum + Number(item.discount_amount || 0), 0) : 0,
       service_description: undefined,
       row_kind: 'instrument',
     };

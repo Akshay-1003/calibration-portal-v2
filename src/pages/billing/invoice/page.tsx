@@ -1,3 +1,4 @@
+import { InvoiceGstExport } from '../../../components/billing/InvoiceGstExport';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   Button as HeroButton,
@@ -666,6 +667,7 @@ const InvoicePage = React.memo(() => {
         description="Create and manage invoices based on outward entries"
         actions={
           <div className="flex gap-2">
+            <InvoiceGstExport/>
             <Button
               onPress={() => navigate('/billing/invoice/create')}
               className="bg-blue-600 text-white flex items-center gap-2"

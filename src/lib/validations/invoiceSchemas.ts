@@ -11,6 +11,7 @@ export const invoicePdfColumnsSchema = z.object({
   repair_new: z.boolean().default(false),
   calibration_charge: z.boolean().default(true),
   qty: z.boolean().default(true),
+  rate: z.boolean().default(false),
   discount: z.boolean().default(false),
   amount: z.boolean().default(true),
 });
@@ -131,6 +132,10 @@ export const invoiceFormSchema = z.object({
   discount: z.number().min(0, 'Discount must be 0 or greater').default(0),
   discount_mode: z.enum(['invoice', 'line']).optional(),
   pdf_columns_user_configured: z.boolean().default(false),
+  cgst_enabled: z.boolean().default(true),
+  sgst_enabled: z.boolean().default(true),
+  cgst_amount_override: z.number().min(0).optional(),
+  sgst_amount_override: z.number().min(0).optional(),
   cgst_rate: z.number().min(0, 'CGST rate must be 0 or greater'),
   sgst_rate: z.number().min(0, 'SGST rate must be 0 or greater'),
   pdf_columns: invoicePdfColumnsSchema.default(DEFAULT_INVOICE_PDF_COLUMNS),

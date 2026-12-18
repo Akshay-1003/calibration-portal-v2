@@ -7,6 +7,7 @@ import {
   Select,
   Button,
   Autocomplete,
+  ComboBox,
   ListBox,
   Accordion,
 } from "@heroui/react";
@@ -15,6 +16,8 @@ import { apiClient } from "../../services/api";
 import { toast } from "sonner";
 import type { GaugeMaster, CertificateType } from "../../store/useStore";
 import { useDebounce } from "../../hooks/useDebounce";
+
+import { inwardEntryDefaults, nextInwardEntry, gaugeConditionOptions, gaugeMasterEntryDefaults } from "../../utils/inwardEntryDefaults";
 
 type SelectOption = { value: string; label: string };
 
@@ -132,6 +135,9 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
   legacySpecification,
 }, ref) => {
   const [specificationDataformat, setSpecificationDataformat] = React.useState<string | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const [specificationKey, setSpecificationKey] = React.useState(0);
+  const saveLock = useRef(false);
   const isProgrammatic = useRef(false);
   const previousGaugeIdRef = useRef<string | null>(null);
   // Store subtype form data separately - each accordion maintains its own state
@@ -142,25 +148,7 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
 
   const form = useForm<GaugeRegistrationFormData>({
     resolver: zodResolver(gaugeRegistrationSchema),
-    defaultValues: {
-      master_gauge_id: "",
-      gauge_class: "",
-      certificate_type_id: "",
-      identification_number: "",
-      calibration_frequency: "",
-      calibration_frequency_unit: "months",
-      make: "",
-      manf_serial_number: "",
-      process: "calibration",
-      unit: "mm",
-      calibration_location_type: "permanent_facility",
-      calibration_location: "",
-      calibration_done_under: "nabl",
-      gauge_condition: "",
-      specifications: {},
-      subtype: [],
-      ...initialData,
-    },
+    defaultValues: { ...inwardEntryDefaults, specifications: {}, subtype: [], ...initialData },
     mode: "onChange",
   });
 
@@ -225,29 +213,18 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
         return;
       }
 
-      // If gauge changed, clear specification format and reset specs
-      if (previousGaugeIdRef.current !== gaugeId && previousGaugeIdRef.current !== null) {
-        setSpecificationDataformat(null);
+      if (!skipReset) {
         isProgrammatic.current = true;
         setValue("specifications", {}, { shouldValidate: false });
-        // Extended timeout to ensure specifications don't vanish during edit
-        setTimeout(() => {
-          isProgrammatic.current = false;
-        }, 500);
-      } else {
-        // For first time selection or same gauge, use shorter timeout
-        setTimeout(() => {
-          isProgrammatic.current = false;
-        }, 200);
-      }
-
-      previousGaugeIdRef.current = gaugeId;
-
-      if (!skipReset && !gaugeId) {
+        setSpecificationKey(key => key + 1);
         setSpecificationDataformat(null);
-        previousGaugeIdRef.current = null;
-        return;
+        setSubtypes([]); subtypeFormRefs.current.clear(); subtypeFormDataRef.current.clear();
+        const defaults = gaugeMasterEntryDefaults(selectedGauge);
+        setValue("gauge_class", defaults.gauge_class, { shouldValidate: true });
+        setValue("unit", defaults.unit as GaugeRegistrationFormData["unit"], { shouldValidate: true });
+        setValue("certificate_type_id", defaults.certificate_type_id, { shouldValidate: true });
       }
+      previousGaugeIdRef.current = gaugeId;
 
       const certificateTypeId = selectedGauge.certificate_type_id;
       if (!certificateTypeId) return;
@@ -256,7 +233,7 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
         const certificate =
           certificateTypes.find((certificateType) => certificateType.id === certificateTypeId) ??
           await apiClient.get(`/certificate/type/${certificateTypeId}`) as SpecificationDataFormat;
-        if (!certificate) return;
+        if (!certificate || previousGaugeIdRef.current !== gaugeId) return;
 
         isProgrammatic.current = true;
         setValue("certificate_type_id", certificate.id, {
@@ -468,11 +445,8 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
 
   const handleFormSubmit = useCallback(
     async (data: GaugeRegistrationFormData) => {
-      // If this is a subtype form, don't submit here (handled by parent)
-      if (isSubtypeForm) {
-        return;
-      }
-
+      if (isSubtypeForm || isSubmitting || saveLock.current) return;
+      saveLock.current = true; setSaving(true);
       try {
         // Validate and collect subtypes if they exist
         if (hasSubtype && subtypes.length > 0) {
@@ -510,6 +484,11 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
 
         // Call onSubmit and wait for it to complete
         // Only reset form if submission succeeds (no error thrown)
+        const inputs = data.specifications?.inputs;
+        if (inputs && typeof inputs === "object" && "method" in inputs && inputs.method && (!data.specifications?.go || !data.specifications?.no_go)) {
+          toast.error("Calculate the GO and NO-GO limits before adding this gauge.");
+          return;
+        }
         await onSubmit(data);
 
         // Reset form ONLY after successful submission
@@ -519,24 +498,11 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
           setSubtypes([]);
           subtypeFormRefs.current.clear();
           subtypeFormDataRef.current.clear();
-          reset({
-            master_gauge_id: "",
-            gauge_class: "",
-            certificate_type_id: "",
-            identification_number: "",
-            calibration_frequency: "",
-            calibration_frequency_unit: "months",
-            make: "",
-            manf_serial_number: "",
-            process: "calibration",
-            unit: "mm",
-            calibration_location_type: "permanent_facility",
-            calibration_done_under: "nabl",
-            gauge_condition: "",
-            specifications: {},
-            subtype: [],
-          });
-          setSpecificationDataformat(null);
+          const next = nextInwardEntry(data);
+          reset(next); setSpecificationKey(key => key + 1);
+          if (next.master_gauge_id) previousGaugeIdRef.current = next.master_gauge_id;
+          else setSpecificationDataformat(null);
+          requestAnimationFrame(() => document.getElementById("inward-gauge-name")?.focus());
           setTimeout(() => {
             isProgrammatic.current = false;
           }, 300);
@@ -545,11 +511,12 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
         // Error is already handled in onSubmit callback
         // Don't reset form on error - let user fix and retry
         console.error("Form submission error:", error);
-        // Re-throw to prevent form submission from appearing successful
-        throw error;
+        // The parent displays the API error; retain values for correction or retry.
+      } finally {
+        saveLock.current = false; setSaving(false);
       }
     },
-    [onSubmit, isEditing, reset, hasSubtype, subtypes, validateSubtypes, isSubtypeForm]
+    [onSubmit, isEditing, reset, hasSubtype, subtypes, validateSubtypes, isSubtypeForm, isSubmitting, form]
   );
 
   // Create wrapper element - form for parent, div for subtypes
@@ -576,7 +543,11 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
                     });
                     handleGaugeSelection(value);
                   } else {
-                    // Clear gauge selection - reset related state
+                    // Clearing the master must clear its dependent configuration too.
+                    setValue("gauge_class", "", { shouldValidate: true });
+                    setValue("unit", inwardEntryDefaults.unit, { shouldValidate: true });
+                    setSpecificationKey(key => key + 1);
+                    setSubtypes([]); subtypeFormRefs.current.clear(); subtypeFormDataRef.current.clear();
                     previousGaugeIdRef.current = null;
                     setSpecificationDataformat(null);
                     isProgrammatic.current = true;
@@ -596,7 +567,7 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
                 }}
               >
                 <Autocomplete.Trigger>
-                  <Autocomplete.Filter><Input placeholder={gaugeMasterLoading ? "Loading gauges..." : "Search or select gauge name"} aria-label="Gauge Name" /></Autocomplete.Filter>
+                  <Autocomplete.Filter><Input id="inward-gauge-name" placeholder={gaugeMasterLoading ? "Loading gauges..." : "Search or select gauge name"} aria-label="Gauge Name" /></Autocomplete.Filter>
                   <Autocomplete.Indicator />
                 </Autocomplete.Trigger>
                 <Autocomplete.Popover>
@@ -657,12 +628,18 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
                 name="gauge_condition"
                 control={form.control}
                 render={({ field }) => (
-                  <Input
-                    className="w-full"
-                    {...field}
-                    placeholder="Enter gauge condition"
-                    aria-label="Gauge Condition"
-                  />
+                  <ComboBox aria-label="Gauge Condition" className="w-full" allowsCustomValue
+                    inputValue={String(field.value ?? "")} onInputChange={field.onChange}
+                    selectedKey={gaugeConditionOptions.includes(String(field.value)) ? String(field.value) : null}
+                    onSelectionChange={key => { if (key != null) field.onChange(String(key)); }}>
+                    <ComboBox.InputGroup className="w-full">
+                      <Input ref={field.ref} onBlur={field.onBlur} placeholder="Select or enter gauge condition" className="w-full" />
+                      <ComboBox.Trigger />
+                    </ComboBox.InputGroup>
+                    <ComboBox.Popover><ListBox>{gaugeConditionOptions.map(condition =>
+                      <ListBox.Item key={condition} id={condition} textValue={condition}>{condition}<ListBox.ItemIndicator /></ListBox.Item>
+                    )}</ListBox></ComboBox.Popover>
+                  </ComboBox>
                 )}
               />
             </div>
@@ -763,6 +740,12 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
                 placeholder={certificateTypeLoading ? "Loading gauge types..." : "Select gauge type"}
                 disabled={certificateTypeLoading}
                 onChange={(value) => {
+                  if (value === form.getValues("certificate_type_id")) return;
+                  setValue("specifications", {}, { shouldValidate: false });
+                  setSpecificationKey(key => key + 1);
+                  setValue("gauge_class", "", { shouldValidate: true });
+                  setValue("unit", inwardEntryDefaults.unit, { shouldValidate: true });
+                  setSubtypes([]); subtypeFormRefs.current.clear(); subtypeFormDataRef.current.clear();
                   setValue("certificate_type_id", value, {
                     shouldValidate: true,
                   });
@@ -787,7 +770,7 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Unit <span className="text-danger">*</span>
               </label>
-              <V3Select value={watch("unit")} ariaLabel="Unit" placeholder="Select unit" onChange={(value) => setValue("unit", value as "mm" | "µm" | "inch" | "kg/cm2" | "bar" | "Pa" | "degree", { shouldValidate: true })} options={[
+              <V3Select value={watch("unit")} ariaLabel="Unit" placeholder="Select unit" onChange={(value) => { setValue("specifications", {}, { shouldValidate: false }); setSpecificationKey(key => key + 1); setValue("unit", value as "mm" | "µm" | "inch" | "kg/cm2" | "bar" | "Pa" | "degree", { shouldValidate: true }); }} options={[
                 { value: "mm", label: "mm" }, { value: "µm", label: "µm" }, { value: "inch", label: "inch" },
                 { value: "kg/cm2", label: "kg/cm2" }, { value: "bar", label: "bar" }, { value: "pa", label: "pa" }, { value: "degree", label: "degree" },
               ]} />
@@ -801,13 +784,6 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
               <V3Select value={watch("calibration_location_type")} ariaLabel="Calibration Location Type" placeholder="Select location type" onChange={(value) => setValue("calibration_location_type", value as "permanent_facility" | "site_facility" | "mobile_facility", { shouldValidate: true })} options={[
                 { value: "permanent_facility", label: "Permanent Facility" }, { value: "site_facility", label: "On Site Facility" }, { value: "mobile_facility", label: "Mobile Facility" },
               ]} />
-              <Input
-                className="mt-2"
-                aria-label="Calibration Location Details"
-                placeholder="e.g. Main Lab or customer site"
-                value={watch("calibration_location") || ""}
-                onChange={(event) => setValue("calibration_location", event.target.value, { shouldValidate: true })}
-              />
             </div>
           </div>
 
@@ -826,7 +802,7 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
                 </div>
               }
             >
-              <GaugeSpecificationRenderer
+              <GaugeSpecificationRenderer key={specificationKey}
                 gaugeType={specificationDataformat}
                 isProgrammatic={isProgrammatic}
                 isSubmitting={isSubmitting}
@@ -956,7 +932,7 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
               <Button
                 type="submit"
                 variant="primary"
-                isDisabled={isSubmitting}
+                isDisabled={isSubmitting || saving}
               >
                 {isSubmitting
                   ? isEditing
@@ -974,7 +950,7 @@ export const InwardGaugeForm = React.forwardRef<InwardGaugeFormRef, InwardGaugeF
                         : "ADD"
                     : watch("process") === "data_save"
                       ? "Save Data"
-                      : "Add"}
+                      : "Add & Next"}
               </Button>
               {isEditing && onCancel && (
                 <Button

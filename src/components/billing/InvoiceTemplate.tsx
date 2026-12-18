@@ -10,6 +10,7 @@ import { buildInvoiceSummaryRows, formatInvoiceSummaryAmount } from '../../utils
 
 // Type definitions for Invoice data
 export interface InvoiceItem {
+  product_item?: boolean;
   sr_no: number;
   gauge_name: string;
   identification_number: string;
@@ -19,6 +20,8 @@ export interface InvoiceItem {
   repair_new: number;
   calibration_charge: number;
   qty: number;
+  unit_price?: number;
+  discount_percentage?: number;
   amount: number;
   discount_amount?: number;
   service_description?: string;
@@ -36,6 +39,9 @@ export interface InvoiceData {
   company_email: string;
   company_logo?: string;
   invoice_number: string;
+  invoice_type?: 'standard' | 'quotation';
+  quotation_number?: string;
+  quotation_date?: string;
   billing_date: string;
   outward_no: string;
   order_number?: string;
@@ -48,6 +54,7 @@ export interface InvoiceData {
   items: InvoiceItem[];
   total: number;
   total_qty: number;
+  charges_before_gst?: boolean;
   packing_forwarding_charges: number;
   courier_transport_charges: number;
   discount_amount: number;
@@ -67,6 +74,8 @@ export interface InvoiceData {
   pan_no: string;
   pdf_columns?: Partial<InvoicePdfColumnVisibility>;
   pdf_columns_user_configured?: boolean;
+  igst_amount?: number;
+  igst_percentage?: number;
   discount_mode?: 'invoice' | 'line';
 }
 
@@ -84,8 +93,9 @@ export const InvoiceTemplate: React.FC<InvoiceTemplateProps> = ({ data, classNam
   const tableColumns = getInvoicePdfTableColumns(data.pdf_columns, data.items, {
     autoEnableServiceColumns: !data.pdf_columns_user_configured,
     preferModernServiceColumns: !data.pdf_columns_user_configured,
+    quotationMode: data.invoice_type === 'quotation',
   });
-  const displayRows = buildInvoicePdfDisplayRows(data.items);
+  const displayRows = buildInvoicePdfDisplayRows(data.items, { quotationMode: data.invoice_type === 'quotation' });
   const serviceTotals = getInvoicePdfServiceTotals(displayRows);
   const totalsRows = buildInvoiceSummaryRows(data, displayRows);
   const tableFooterTotals: Partial<Record<InvoicePdfColumnKey, string | number>> = {
@@ -121,9 +131,9 @@ export const InvoiceTemplate: React.FC<InvoiceTemplateProps> = ({ data, classNam
       case 'qty':
         return item.qty;
       case 'rate':
-        return money(item.amount);
+        return money(item.unit_price ?? item.amount);
       case 'discount':
-        return item.discount_amount ? money(item.discount_amount) : '-';
+        return item.discount_percentage !== undefined ? `${money(item.discount_percentage)}%` : item.discount_amount ? money(item.discount_amount) : '-';
       case 'amount':
         return money(item.amount);
       default:
@@ -240,8 +250,9 @@ export const InvoiceTemplate: React.FC<InvoiceTemplateProps> = ({ data, classNam
                 {[
                   ['INVOICE NO. :', data.invoice_number || '-'],
                   ['DATE :', formatDate(data.billing_date)],
-                  ['ORDER NO. :', data.order_number || '-'],
-                  ['ORDER DATE :', formatDate(data.order_date)],
+                  ...(data.invoice_type === 'quotation'
+                    ? [['QUOTATION NO. :', data.quotation_number || '-'], ['QUOTATION DATE :', formatDate(data.quotation_date)]]
+                    : [['ORDER NO. :', data.order_number || '-'], ['ORDER DATE :', formatDate(data.order_date)]]),
                 ].map(([label, value]) => (
                   <tr key={String(label)}>
                     <td style={{ padding: '2px 3px 2px 0', fontWeight: 700, width: '42%', verticalAlign: 'top' }}>{label}</td>

@@ -1,3 +1,7 @@
+import { hasInvoiceRateCandidates } from '../../../services/invoiceRateSave';
+import { InvoiceSaveMissingRates } from '../../../components/billing/InvoiceSaveMissingRates';
+import { InvoiceTaxInput } from '../../../components/billing/InvoiceTaxInput';
+import { InvoiceChargeInput } from '../../../components/billing/InvoiceChargeInput';
 import { useState, useEffect, useMemo, useCallback, useRef, useImperativeHandle } from 'react';
 import type { Ref } from 'react';
 import { z } from 'zod';
@@ -319,6 +323,8 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
       discount: 0,
       discount_mode: undefined,
       pdf_columns_user_configured: false,
+      cgst_enabled: true,
+      sgst_enabled: true,
       cgst_rate: 9,
       sgst_rate: 9,
       pdf_columns: DEFAULT_INVOICE_PDF_COLUMNS,
@@ -338,6 +344,10 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
   const packing = watch('packing');
   const courier = watch('courier');
   const discount = watch('discount');
+  const cgstEnabled = watch('cgst_enabled') ?? true;
+  const sgstEnabled = watch('sgst_enabled') ?? true;
+  const cgstOverride = watch('cgst_amount_override');
+  const sgstOverride = watch('sgst_amount_override');
   const cgstRate = watch('cgst_rate');
   const sgstRate = watch('sgst_rate');
   const selectedPartyId = watch('party_id') || invoiceData?.client_org_id || '';
@@ -347,7 +357,11 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
       void fetchExistingGauges(selectedPartyId, { page: 1, limit: 500 });
     }
   }, [existingGaugeDialogOpen, selectedPartyId, fetchExistingGauges]);
-  const pdfColumns = normalizeInvoicePdfColumns(watch('pdf_columns'));
+  const isQuotationInvoice = invoiceData?.invoice_type === 'quotation';
+  const pdfColumns = normalizeInvoicePdfColumns(watch('pdf_columns'), undefined, { quotationMode: isQuotationInvoice });
+  const availablePdfColumnOptions = isQuotationInvoice
+    ? INVOICE_PDF_OPTIONAL_COLUMN_OPTIONS.filter(option => option.key !== 'repair_new' && option.key !== 'calibration_charge')
+    : INVOICE_PDF_OPTIONAL_COLUMN_OPTIONS;
   const normalizedInvoiceStatus = normalizeInvoiceStatus(invoiceData?.status);
   const invoiceDisplayStatus = getInvoiceDisplayStatus({
     status: invoiceData?.status,
@@ -361,6 +375,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
   const canEditInvoiceLines = isDraftInvoice || (isGeneratedInvoice && !invoiceData?.batch_id);
   const lineMode = invoiceData?.invoice_details?.discount_mode === 'line';
 
+  const ratesSavedFromInvoice = useRef(false);
   const [invoiceItemsData, setInvoiceItemsData] = useState<InvoiceItemDataLocal[]>([]);
   const manuallyEditedRateIdsRef = useRef(new Set<string>());
   const standardSpecificationIds = useMemo(() => [...new Set(invoiceItemsData.map((item) =>
@@ -387,6 +402,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
   }, [invoiceId, navigate]);
 
   useEffect(() => {
+    ratesSavedFromInvoice.current = false;
     setHydratedInvoiceId(null);
     setInvoiceItemsData([]);
     setPage(1);
@@ -408,18 +424,11 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
       normalizeDateField(invoiceData.date_of_issue) ||
       format(new Date(), 'yyyy-MM-dd');
 
-    let nextCgstRate = 9;
-    let nextSgstRate = 9;
     const subTotal = invoiceDetails?.sub_total || 0;
     const storedDiscountAmount = invoiceDetails?.discount ?? 0;
-    const taxableBase = Math.max(0, subTotal - storedDiscountAmount);
-
-    if (taxableBase > 0) {
-      const cgstAmount = invoiceDetails?.cgst || 0;
-      const sgstAmount = invoiceDetails?.sgst || 0;
-      nextCgstRate = (cgstAmount / taxableBase) * 100 || 9;
-      nextSgstRate = (sgstAmount / taxableBase) * 100 || 9;
-    }
+    const taxableBase = invoiceDetails?.taxable_amount ?? (Math.max(0, subTotal - storedDiscountAmount) + (invoiceDetails?.charges_before_gst ? (invoiceDetails.packing || 0) + (invoiceDetails.courier || 0) : 0));
+    const nextCgstRate = invoiceDetails?.cgst_rate ?? (taxableBase > 0 && invoiceDetails?.cgst != null ? invoiceDetails.cgst / taxableBase * 100 : 9);
+    const nextSgstRate = invoiceDetails?.sgst_rate ?? (taxableBase > 0 && invoiceDetails?.sgst != null ? invoiceDetails.sgst / taxableBase * 100 : 9);
     const pdfColumnDefaults = normalizeInvoicePdfColumns(
       invoiceDetails?.pdf_columns,
       (invoiceDetails?.billing_items ?? []).flatMap((item: InvoiceBillingItem) =>
@@ -432,6 +441,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
       ),
       {
         autoEnableServiceColumns: false,
+        quotationMode: invoiceData.invoice_type === 'quotation',
       },
     );
 
@@ -457,6 +467,10 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
       discount: deriveDiscountPercentFromAmount(subTotal, storedDiscountAmount),
       discount_mode: invoiceDetails?.discount_mode,
       pdf_columns_user_configured: invoiceDetails?.pdf_columns_user_configured ?? false,
+      cgst_enabled: invoiceDetails?.cgst_enabled ?? (invoiceDetails?.cgst == null || invoiceDetails.cgst > 0),
+      sgst_enabled: invoiceDetails?.sgst_enabled ?? (invoiceDetails?.sgst == null || invoiceDetails.sgst > 0),
+      cgst_amount_override: invoiceDetails?.cgst_amount_override ?? undefined,
+      sgst_amount_override: invoiceDetails?.sgst_amount_override ?? undefined,
       cgst_rate: nextCgstRate,
       sgst_rate: nextSgstRate,
       pdf_columns: pdfColumnDefaults,
@@ -465,22 +479,34 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
     const legacyRateBaselines: Record<string, number> = {};
     const items: InvoiceItemDataLocal[] = (invoiceDetails?.billing_items ?? []).map((item: InvoiceBillingItem, index: number) => {
       const formattedSpecs = formatSpecificationForPrint(item.specifications);
-      const isManualItem = item.source_type === 'manual' || (!item.inward_id && !item.gauge_inward_id && !item.repair_id && !!item.master_gauge_id);
+      const isQuotationItem = item.source_type === 'quotation';
+      const isManualItem = !isQuotationItem && (item.source_type === 'manual' || (!item.inward_id && !item.gauge_inward_id && !item.repair_id && !!item.master_gauge_id));
       const sourceType = isManualItem ? 'manual' : item.source_type || 'outward';
 
       const gaugeItem: InvoiceTableGaugeItem = {
+        item_kind: item.item_kind ?? undefined,
+        quotation_label: item.quotation_label ?? undefined,
+        gauge_name: item.gauge_name ?? undefined,
+        serial_number: item.serial_number ?? undefined,
+        make: item.make ?? undefined,
+        range_from: item.range_from ?? undefined,
+        range_to: item.range_to ?? undefined,
+        basic_size: item.basic_size ?? undefined,
+        range_size: item.range_size ?? undefined,
+        unit: item.unit ?? undefined,
+        quotation_snapshot: item.quotation_snapshot ?? undefined,
         id: item.gauge_id || item.master_gauge_id || item.inward_gauge_lab_id || `invoice-${index}`,
         inward_id: item.inward_id || '',
         gauge_inward_id: item.gauge_inward_id || item.inward_id || item.inward_gauge_lab_id || '',
         gauge_id: item.gauge_id || '',
         inward_gauge_lab_id: item.inward_gauge_lab_id || '',
-        master_gauge_name: item.master_gauge_name || '',
+        master_gauge_name: item.gauge_name || item.master_gauge_name || '',
         identification_number: item.identification_number || '',
         manf_serial_number: '',
         inward_date: item.inward_date || '',
         process: item.billing_components?.[0]?.process || '',
         status: invoiceData.status || 'draft',
-        specification: formattedSpecs,
+        specification: item.item_kind === 'custom' ? (typeof item.specifications === 'string' ? item.specifications : String(item.specifications?.value ?? '')) : formattedSpecs,
         specifications: item.specifications || {},
         master_gauge_id: item.master_gauge_id || '',
         price_list_item_id: item.price_list_item_id || undefined,
@@ -572,6 +598,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
     item: InvoiceItemDataLocal,
     options?: { force?: boolean },
   ): InvoiceItemDataLocal => {
+    if (item.gaugeItem.source_type === 'quotation' || item.gaugeItem.item_kind === 'custom') return item;
     let changed = false;
     const nextEntries = item.hsnEntries.map((entry) => {
       if (isReturnAsIsEntry(entry)) return entry;
@@ -608,7 +635,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
   }, [rateCardEntries, standardSpecifications]);
 
   useEffect(() => {
-    if (!isDraftInvoice || !hydratedInvoiceId || hydratedInvoiceId !== invoiceData?.id || !Object.keys(rateCardEntries).length) {
+    if (ratesSavedFromInvoice.current || !isDraftInvoice || !hydratedInvoiceId || hydratedInvoiceId !== invoiceData?.id || !Object.keys(rateCardEntries).length) {
       return;
     }
 
@@ -629,6 +656,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
   useEffect(() => {
     const currentInvoiceId = invoiceData?.id;
     if (
+      ratesSavedFromInvoice.current ||
       !currentInvoiceId ||
       hydratedInvoiceId !== currentInvoiceId ||
       !isDraftInvoice ||
@@ -641,6 +669,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
     setInvoiceItemsData((items) => {
       let changed = false;
       const reconciledItems = items.map((item) => {
+        if (item.gaugeItem.source_type === 'quotation' || item.gaugeItem.item_kind === 'custom') return item;
         let itemChanged = false;
         const hsnEntries = item.hsnEntries.map((entry) => {
           const baselineRate = legacyRateBaselineRef.current[entry.id];
@@ -690,6 +719,12 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
   ]);
 
   const handleHsnSelectionChange = useCallback((gaugeIndex: number, hsnCodes: string[]) => {
+    if (invoiceItemsData[gaugeIndex]?.gaugeItem.item_kind === 'custom') {
+      setInvoiceItemsData(prev => prev.map((item, index) => index === gaugeIndex ? {
+        ...item, hsnEntries: item.hsnEntries.map(entry => ({ ...entry, hsnCode: hsnCodes[0] || '' })),
+      } : item));
+      return;
+    }
     const requestedCodes = Array.from(new Set(hsnCodes.map((code) => code.trim()).filter(Boolean)));
     if (requestedCodes.length === 0) return;
 
@@ -734,11 +769,23 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
       });
       return autofillRatesForItem({ ...item, hsnEntries });
     }));
-  }, [autofillRatesForItem]);
+  }, [autofillRatesForItem, invoiceItemsData]);
 
   const handleRemoveItem = useCallback((gaugeIndex: number) => {
     setInvoiceItemsData((prev) => prev.filter((_, index) => index !== gaugeIndex));
   }, []);
+
+  const handleAddCustomItem = useCallback(() => {
+    const item = createManualInvoiceItemData(isGeneratedInvoice);
+    item.gaugeItem.item_kind = 'custom';
+    item.gaugeItem.source_type = 'manual';
+    item.hsnEntries = [{ ...item.hsnEntries[0], hsnCode: '', hsnName: 'Item', lineType: 'custom', description: '' }];
+    if (invoiceItemsData.length === 0) {
+      setValue('pdf_columns', { ...DEFAULT_INVOICE_PDF_COLUMNS, identification_number: false, dc_no: false, hsn: false, calibration_charge: false, repair_new: false, rate: true, discount: false }, { shouldDirty: true });
+      setValue('pdf_columns_user_configured', true, { shouldDirty: true });
+    }
+    setInvoiceItemsData(prev => [...prev, item]);
+  }, [isGeneratedInvoice, invoiceItemsData.length, setValue]);
 
   const handleAddManualItem = useCallback(() => {
     setInvoiceItemsData((prev) => [...prev, createManualInvoiceItemData(isGeneratedInvoice)]);
@@ -798,6 +845,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
 
         return {
           ...item,
+          gaugeItem: item.gaugeItem.item_kind === 'custom' ? { ...item.gaugeItem, instrument_quantity: quantity } : item.gaugeItem,
           hsnEntries: item.hsnEntries.map((entry) => ({ ...entry, quantity })),
         };
       });
@@ -879,8 +927,13 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
     }
 
     for (const itemData of invoiceItemsData) {
+      if (itemData.gaugeItem.item_kind === 'custom' && !itemData.gaugeItem.master_gauge_name?.trim()) {
+        toast.error('Please enter an item name');
+        return false;
+      }
       if (
         itemData.isManual &&
+        itemData.gaugeItem.item_kind !== 'custom' &&
         !itemData.gaugeItem.master_gauge_id?.trim()
       ) {
         toast.error('Please select a gauge name for each manual item');
@@ -894,7 +947,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
 
       for (const hsnEntry of itemData.hsnEntries) {
         if (isReturnAsIsEntry(hsnEntry)) continue;
-        if (!hsnEntry.hsnCode) {
+        if (!hsnEntry.hsnCode && itemData.gaugeItem.item_kind !== 'custom') {
           toast.error(`Please select HSN code for ${itemData.gaugeItem.master_gauge_name}`);
           return false;
         }
@@ -959,7 +1012,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
     () => invoiceItemsData.reduce(
       (itemSum, itemData) => itemSum + itemData.hsnEntries.reduce((sum, hsnEntry) => {
         const process = getInvoiceProcessFromHsn(hsnEntry.hsnCode);
-        return process === 'calibration'
+        return itemData.gaugeItem.item_kind !== 'custom' && process === 'calibration'
           ? sum + calculateLineAmount(parseFloat(hsnEntry.rate) || 0, hsnEntry.quantity || 1)
           : sum;
       }, 0),
@@ -972,7 +1025,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
     () => invoiceItemsData.reduce(
       (itemSum, itemData) => itemSum + itemData.hsnEntries.reduce((sum, hsnEntry) => {
         const process = getInvoiceProcessFromHsn(hsnEntry.hsnCode);
-        return process === 'repair'
+        return itemData.gaugeItem.item_kind !== 'custom' && process === 'repair'
           ? sum + calculateLineAmount(parseFloat(hsnEntry.rate) || 0, hsnEntry.quantity || 1)
           : sum;
       }, 0),
@@ -989,12 +1042,15 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
         subtotal: subtotalAmount,
         discountBase: lineMode ? undefined : calibrationGrossSubtotalAmount,
         discountPercent: lineMode ? 0 : discount,
+        chargesBeforeGst: true,
         packing,
         courier,
-        cgstRate,
-        sgstRate,
+        cgstRate: cgstEnabled ? cgstRate : 0,
+        sgstRate: sgstEnabled ? sgstRate : 0,
+        cgstAmount: cgstEnabled ? cgstOverride : 0,
+        sgstAmount: sgstEnabled ? sgstOverride : 0,
       }),
-    [subtotalAmount, calibrationGrossSubtotalAmount, discount, lineMode, packing, courier, cgstRate, sgstRate],
+    [subtotalAmount, calibrationGrossSubtotalAmount, discount, lineMode, packing, courier, cgstRate, sgstRate, cgstEnabled, sgstEnabled, cgstOverride, sgstOverride],
   );
 
   const discountAmount = invoiceTotals.discountAmount;
@@ -1012,14 +1068,14 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
     if (lineMode) {
       rows.push({
         key: 'gross-service-amount',
-        label: 'Gross Service Amount',
+        label: (invoiceData?.invoice_type === 'quotation' || invoiceItemsData.some(item => item.gaugeItem.item_kind === 'custom')) ? 'Subtotal' : 'Gross Service Amount',
         value: grossSubtotalAmount,
       });
 
       if (hasCurrencyAmount(lineDiscountAmount)) {
         rows.push({
           key: 'service-discounts',
-          label: 'Less: Service Discounts',
+          label: (invoiceData?.invoice_type === 'quotation' || invoiceItemsData.some(item => item.gaugeItem.item_kind === 'custom')) ? 'Less: Item Discounts' : 'Less: Service Discounts',
           value: -lineDiscountAmount,
           tone: 'negative',
         });
@@ -1061,7 +1117,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
       if (hasCurrencyAmount(otherServiceAmount)) {
         rows.push({
           key: 'other-service-charges',
-          label: 'Add: Other Service Charges',
+          label: invoiceItemsData.some(item => item.gaugeItem.item_kind === 'custom') ? 'Add: Item Charges' : 'Add: Other Service Charges',
           value: otherServiceAmount,
         });
       }
@@ -1075,17 +1131,10 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
       });
     }
 
-    rows.push({
-      key: 'taxable-value',
-      label: 'Taxable Value',
-      value: taxableAmount,
-      emphasis: 'subtotal',
-    });
-
     if (hasCurrencyAmount(packing)) {
       rows.push({
         key: 'packing-forwarding',
-        label: 'Add: P&F Charges',
+        label: 'Add: Packaging Charges',
         value: packing,
       });
     }
@@ -1093,15 +1142,22 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
     if (hasCurrencyAmount(courier)) {
       rows.push({
         key: 'courier-transport',
-        label: 'Add: Courier/Transport Charges',
+        label: 'Add: Freight Charges',
         value: courier,
       });
     }
 
+    rows.push({
+      key: 'taxable-value',
+      label: 'Taxable Value',
+      value: taxableAmount,
+      emphasis: 'subtotal',
+    });
+
     if (hasCurrencyAmount(cgstAmount)) {
       rows.push({
         key: 'cgst',
-        label: `CGST (${formatPercentageForLabel(cgstRate)}%)`,
+        label: `CGST (${formatPercentageForLabel(invoiceTotals.cgstRate)}%)`,
         value: cgstAmount,
       });
     }
@@ -1109,7 +1165,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
     if (hasCurrencyAmount(sgstAmount)) {
       rows.push({
         key: 'sgst',
-        label: `SGST (${formatPercentageForLabel(sgstRate)}%)`,
+        label: `SGST (${formatPercentageForLabel(invoiceTotals.sgstRate)}%)`,
         value: sgstAmount,
       });
     }
@@ -1139,6 +1195,10 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
     sgstRate,
     subtotalAmount,
     taxableAmount,
+    invoiceData?.invoice_type,
+    invoiceItemsData,
+    invoiceTotals.cgstRate,
+    invoiceTotals.sgstRate,
   ]);
 
   // Transform invoiceItemsData to PUT payload format
@@ -1150,9 +1210,10 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
     const billingItems: InvoiceBillingItem[] = invoiceItemsData.map((itemData) => {
       const isManualItem = itemData.isManual === true;
       const sourceType = itemData.gaugeItem.source_type || (isManualItem ? 'manual' : 'outward');
+      const isQuotationItem = sourceType === 'quotation';
       const billingComponents: InvoiceBillingComponent[] = itemData.hsnEntries.map((hsnEntry) => {
         const returnAsIs = isReturnAsIsEntry(hsnEntry);
-        const processType = getInvoiceProcessFromHsn(hsnEntry.hsnCode);
+        const processType = itemData.gaugeItem.item_kind === 'custom' ? 'custom' : getInvoiceProcessFromHsn(hsnEntry.hsnCode);
         const rate = returnAsIs ? 0 : parseFloat(hsnEntry.rate) || 0;
         const quantity = hsnEntry.quantity || 1;
         const amount = calculateLineAmount(rate, quantity);
@@ -1163,15 +1224,15 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
           : lineMode && discountType === 'flat' ? Math.min(amount, discountValue) : 0;
 
         return {
-          process: (returnAsIs ? 'return_as_is' : processType) as 'calibration' | 'repair' | 'inspection' | 'verification' | 'spare_part' | 'return_as_is',
+          process: (returnAsIs ? 'return_as_is' : sourceType === 'quotation' ? 'quotation' : processType) as 'calibration' | 'repair' | 'inspection' | 'verification' | 'spare_part' | 'custom' | 'return_as_is',
           quantity,
           rate,
           rate_card_list_rate: hsnEntry.rateCardListRate,
           rate_card_discount_percentage: hsnEntry.rateCardDiscountPercentage,
           rate_card_discount_amount: hsnEntry.rateCardDiscountAmount,
           amount,
-          service_type: returnAsIs ? 'return_as_is' : processType,
-          line_type: returnAsIs ? 'return_as_is' : hsnEntry.lineType || (processType === 'repair' || processType === 'calibration' ? processType : 'custom'),
+          service_type: returnAsIs ? 'return_as_is' : sourceType === 'quotation' ? 'quotation' : processType,
+          line_type: returnAsIs ? 'return_as_is' : sourceType === 'quotation' ? 'custom' : hsnEntry.lineType || (processType === 'repair' || processType === 'calibration' ? processType : 'custom'),
           return_as_is: returnAsIs,
           description: returnAsIs ? RETURN_AS_IS_LABEL : hsnEntry.description || undefined,
           hsn_sac: returnAsIs ? undefined : hsnEntry.hsnCode,
@@ -1207,16 +1268,17 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
       return {
         ...itemData.sourceItem,
         source_type: sourceType,
+        item_kind: itemData.gaugeItem.item_kind ?? null,
         // Direct repair rows may have only a table ID; it is not a database gauge/master ID.
-        gauge_id: invoiceData?.batch_id && itemData.sourceItem ? itemData.sourceItem.gauge_id : isManualItem
+        gauge_id: invoiceData?.batch_id && itemData.sourceItem ? itemData.sourceItem.gauge_id : isManualItem || isQuotationItem
           ? null
           : sourceType === 'repair'
             ? itemData.gaugeItem.gauge_id || null
             : itemData.gaugeItem.gauge_id || itemData.gaugeItem.id || '',
-        inward_id: invoiceData?.batch_id && itemData.sourceItem ? itemData.sourceItem.inward_id : isManualItem
+        inward_id: invoiceData?.batch_id && itemData.sourceItem ? itemData.sourceItem.inward_id : isManualItem || isQuotationItem
           ? null
           : itemData.gaugeItem.inward_id || (sourceType === 'repair' ? null : ''),
-        master_gauge_id: invoiceData?.batch_id && itemData.sourceItem ? itemData.sourceItem.master_gauge_id : isManualItem || sourceType === 'repair'
+        master_gauge_id: invoiceData?.batch_id && itemData.sourceItem ? itemData.sourceItem.master_gauge_id : isManualItem || isQuotationItem || sourceType === 'repair'
           ? itemData.gaugeItem.master_gauge_id || null
           : String(
               itemData.gaugeItem.master_gauge_id ||
@@ -1229,7 +1291,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
         inward_gauge_lab_id: itemData.gaugeItem.inward_gauge_lab_id || '',
           specifications: specifications || {}, // Convert null to empty object for payload
           billing_components: billingComponents,
-          instrument_quantity: itemData.gaugeItem.instrument_quantity || 1,
+          instrument_quantity: itemData.gaugeItem.item_kind === 'custom' ? itemData.hsnEntries[0]?.quantity || 1 : itemData.gaugeItem.instrument_quantity || 1,
           total: itemTotal,
       };
     });
@@ -1250,10 +1312,13 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
             0,
           ),
       discountPercent: lineMode ? 0 : formValues.discount,
+      chargesBeforeGst: true,
       packing: formValues.packing,
       courier: formValues.courier,
-      cgstRate: formValues.cgst_rate,
-      sgstRate: formValues.sgst_rate,
+      cgstRate: formValues.cgst_enabled ? formValues.cgst_rate : 0,
+      sgstRate: formValues.sgst_enabled ? formValues.sgst_rate : 0,
+      cgstAmount: formValues.cgst_enabled ? formValues.cgst_amount_override : 0,
+      sgstAmount: formValues.sgst_enabled ? formValues.sgst_amount_override : 0,
     });
 
     // Get gauge_inward_ids from invoice data
@@ -1303,15 +1368,23 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
     const invoiceDetails: InvoiceDetails = {
       billing_items: billingItems,
       sub_total: calculatedTotals.subtotal,
+      charges_before_gst: true,
+      taxable_amount: calculatedTotals.taxableAmount,
       packing: calculatedTotals.packing,
       courier: calculatedTotals.courier,
       discount: lineMode ? 0 : calculatedTotals.discountAmount,
       discount_mode: lineMode ? 'line' : 'invoice',
       total_discount: billingItems.reduce((sum, item) => sum + item.billing_components.reduce((inner, component) => inner + (component.discount_amount || 0), 0), 0),
+      cgst_enabled: formValues.cgst_enabled,
+      sgst_enabled: formValues.sgst_enabled,
+      cgst_rate: formValues.cgst_rate,
+      sgst_rate: formValues.sgst_rate,
+      cgst_amount_override: formValues.cgst_amount_override ?? null,
+      sgst_amount_override: formValues.sgst_amount_override ?? null,
       cgst: calculatedTotals.cgstAmount,
       sgst: calculatedTotals.sgstAmount,
       grand_total: calculatedTotals.finalAmount,
-      pdf_columns: normalizeInvoicePdfColumns(formValues.pdf_columns),
+      pdf_columns: normalizeInvoicePdfColumns(formValues.pdf_columns, undefined, { quotationMode: existingInvoice?.invoice_type === 'quotation' }),
       pdf_columns_user_configured: formValues.pdf_columns_user_configured,
     };
 
@@ -1718,7 +1791,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                   <h2 className="mb-3 text-sm font-semibold text-slate-900">PDF Columns</h2>
                   <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                    {INVOICE_PDF_OPTIONAL_COLUMN_OPTIONS.map((option) => (
+                    {availablePdfColumnOptions.map((option) => (
                       <Checkbox
                         key={option.key}
                         isSelected={Boolean(pdfColumns[option.key])}
@@ -1747,6 +1820,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
                 </div>
               </div>
 
+              {invoiceId && <InvoiceSaveMissingRates invoiceId={invoiceId} revision={invoiceData?.revision ?? 0} dirty={form.formState.isDirty || JSON.stringify(invoiceItemsData) !== itemBaselineRef.current} editable={canEditSummaryTotals && !invoiceData?.po_id && !isQuotationInvoice && hasInvoiceRateCandidates(invoiceData?.invoice_details?.billing_items)} onSaved={() => { ratesSavedFromInvoice.current = true; }}/>}
               <InvoiceItemsBillingTable
                 rows={paginatedItems}
                 totalRows={groupedItems.length}
@@ -1759,6 +1833,7 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
                   setRowsPerPage(value);
                   setPage(1);
                 }}
+                onAddCustomItem={invoiceData.batch_id ? undefined : handleAddCustomItem}
                 onAddItem={invoiceData.batch_id ? () => toast.error('Add mapped items from the PO batch review.') : handleAddManualItem}
                 onAddExistingItem={() => invoiceData.batch_id ? toast.error('Add mapped items from the PO batch review.') : setExistingGaugeDialogOpen(true)}
                 onHsnSelectionChange={handleHsnSelectionChange}
@@ -1819,60 +1894,30 @@ export function InvoiceEditor({ invoiceId: invoiceIdOverride, controlRef, onSave
               </Modal.Root>
 
               <div className="space-y-4">
-                <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-                  <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-5">
-                    {!lineMode && <FormField label="Discount (%)">
-                      <Controller
-                        name="discount"
-                        control={control}
-                        render={({ field }) => (
-                          <Input
-                            type="number"
-                            aria-label="Discount Percentage"
-                            value={field.value.toString()}
-                            onChange={(e) =>
-                              field.onChange(clampPercentage(parseFloat(e.target.value) || 0))
-                            }
-                            min="0"
-                            step="0.01"
-                            max="100"
-                            readOnly={!canEditSummaryTotals}
-                          />
-                        )}
-                      />
-                    </FormField>}
-
-                    <FormField label="CGST (%)">
-                      <Controller
-                        name="cgst_rate"
-                        control={control}
-                        render={({ field }) => (
-                          <InvoiceSelect
-                            ariaLabel="CGST"
-                            value={field.value.toString()}
-                            onChange={(value) => field.onChange(parseFloat(value || '0'))}
-                            options={[0, 5, 9, 12, 18, 28].map((rate) => ({ value: rate.toString(), label: `${rate}%` }))}
-                            disabled={!canEditSummaryTotals}
-                          />
-                        )}
-                      />
-                    </FormField>
-
-                    <FormField label="SGST (%)">
-                      <Controller
-                        name="sgst_rate"
-                        control={control}
-                        render={({ field }) => (
-                          <InvoiceSelect
-                            ariaLabel="SGST"
-                            value={field.value.toString()}
-                            onChange={(value) => field.onChange(parseFloat(value || '0'))}
-                            options={[0, 5, 9, 12, 18, 28].map((rate) => ({ value: rate.toString(), label: `${rate}%` }))}
-                            disabled={!canEditSummaryTotals}
-                          />
-                        )}
-                      />
-                    </FormField>
+                <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px] items-start">
+                  <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5">
+                    <div><h2 className="text-sm font-semibold text-slate-900">Charges &amp; Taxes</h2><p className="mt-1 text-xs text-slate-500">Choose additional charges and applicable GST.</p></div>
+                    {!lineMode && <div className="max-w-xs"><FormField label="Discount (%)"><Controller name="discount" control={control} render={({field}) => (
+                      <Input aria-label="Discount Percentage" type="number" min="0" max="100" step="0.01" value={String(field.value)} onChange={event=>field.onChange(clampPercentage(Number(event.target.value)||0))} readOnly={!canEditSummaryTotals} />
+                    )}/></FormField></div>}
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Controller name="packing" control={control} render={({field})=><InvoiceChargeInput label="Packaging charges" value={field.value} onChange={field.onChange} disabled={!canEditSummaryTotals}/>}/>
+                      <Controller name="courier" control={control} render={({field})=><InvoiceChargeInput label="Freight charges" value={field.value} onChange={field.onChange} disabled={!canEditSummaryTotals}/>}/>
+                    </div>
+                    <p className="text-xs text-slate-500">Additional charges are included before GST.</p>
+                    <div className="border-t border-slate-200 pt-4">
+                      <h3 className="text-sm font-semibold text-slate-900">GST</h3><p className="mb-3 mt-1 text-xs text-slate-500">Edit the rate to calculate GST, or enter an exact tax amount.</p>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <InvoiceTaxInput label="CGST" enabled={cgstEnabled} rate={cgstOverride !== undefined ? invoiceTotals.cgstRate : cgstRate} amount={cgstAmount} disabled={!canEditSummaryTotals}
+                          onEnabledChange={value=>{setValue('cgst_enabled',value,{shouldDirty:true});if(!value)setValue('cgst_amount_override',undefined,{shouldDirty:true});}}
+                          onRateChange={value=>{setValue('cgst_rate',value,{shouldDirty:true});setValue('cgst_amount_override',undefined,{shouldDirty:true});}}
+                          onAmountChange={value=>{setValue('cgst_amount_override',value,{shouldDirty:true});setValue('cgst_rate',taxableAmount>0?clampPercentage(value/taxableAmount*100):0,{shouldDirty:true});}} />
+                        <InvoiceTaxInput label="SGST" enabled={sgstEnabled} rate={sgstOverride !== undefined ? invoiceTotals.sgstRate : sgstRate} amount={sgstAmount} disabled={!canEditSummaryTotals}
+                          onEnabledChange={value=>{setValue('sgst_enabled',value,{shouldDirty:true});if(!value)setValue('sgst_amount_override',undefined,{shouldDirty:true});}}
+                          onRateChange={value=>{setValue('sgst_rate',value,{shouldDirty:true});setValue('sgst_amount_override',undefined,{shouldDirty:true});}}
+                          onAmountChange={value=>{setValue('sgst_amount_override',value,{shouldDirty:true});setValue('sgst_rate',taxableAmount>0?clampPercentage(value/taxableAmount*100):0,{shouldDirty:true});}} />
+                      </div>
+                    </div>
                   </div>
 
                   <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">

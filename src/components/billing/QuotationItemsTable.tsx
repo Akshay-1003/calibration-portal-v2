@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Button,
+  Checkbox,
   Input,
   ListBox,
   Select,
@@ -115,7 +116,10 @@ export const QuotationItemsTable: React.FC = () => {
   const sgstRate = currentQuotation?.sgst_rate ?? DEFAULT_QUOTATION_SGST_RATE;
   const igstRate = currentQuotation?.igst_rate ?? DEFAULT_QUOTATION_IGST_RATE;
 
+  const [editUnitEnabled, setEditUnitEnabled] = useState(true);
+
   const handleEdit = (item: QuotationItem) => {
+    setEditUnitEnabled(item.unit !== '');
     setEditingItemId(item.id);
     setEditForm({
       hsn_sac: item.hsn_sac,
@@ -151,7 +155,7 @@ export const QuotationItemsTable: React.FC = () => {
       make: editForm.make,
       quantity: editForm.quantity,
       range_size: editForm.range_size,
-      unit: editForm.unit,
+      unit: editUnitEnabled ? editForm.unit : '',
       base_price: editForm.base_price,
       discount_type: editForm.discount_type || null,
       discount_value: editForm.discount_value || 0,
@@ -405,13 +409,22 @@ export const QuotationItemsTable: React.FC = () => {
                         }
                         className="w-32"
                       />
-                      <Input
-                        value={editForm.unit || ''}
-                        onChange={(e) =>
-                          setEditForm({ ...editForm, unit: e.target.value })
-                        }
-                        className="w-20"
-                      />
+                      <div className="flex flex-col gap-1">
+                        <Checkbox aria-label="Include unit for this item" isSelected={editUnitEnabled}
+                          onChange={setEditUnitEnabled}>
+                          <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                          <Checkbox.Content>Unit</Checkbox.Content>
+                        </Checkbox>
+                        <Input
+                          disabled={!editUnitEnabled}
+                          aria-label="Unit for this item"
+                          value={editForm.unit || ''}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, unit: e.target.value })
+                          }
+                          className="w-20"
+                        />
+                      </div>
                     </div>
                   ) : (
                     <span className="whitespace-normal">

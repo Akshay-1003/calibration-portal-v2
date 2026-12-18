@@ -37,6 +37,7 @@ const EquipmentMasterEditForm = lazy(() => import("./pages/masters/EquipmentMast
 const EquipmentHistoryPage = lazy(() => import("./pages/masters/EquipmentHistory/page"));
 const EquipmentHistoryForm = lazy(() => import("./pages/masters/EquipmentHistory/create"));
 const EquipmentHistoryEditForm = lazy(() => import("./pages/masters/EquipmentHistory/edit"));
+const ISO286Calculator = lazy(() => import("./pages/tools/ISO286Calculator"));
 const ThreadRingPlugPage = lazy(() => import("./pages/masters/ThreadRingPlug/page"));
 const ThreadRingPlugForm = lazy(() => import("./pages/masters/ThreadRingPlug/create"));
 const ThreadRingPlugEditForm = lazy(() => import("./pages/masters/ThreadRingPlug/edit"));
@@ -405,6 +406,11 @@ export default function App() {
                   <Suspense fallback={<PageLoader />}>
                     <EquipmentHistoryEditForm />
                   </Suspense>
+                )
+              } />
+              <Route path="/tools/iso286" element={
+                withModuleAccess("other_masters", "view",
+                  <Suspense fallback={<PageLoader />}><ISO286Calculator /></Suspense>
                 )
               } />
               <Route path="/masters/thread-ring-plug" element={

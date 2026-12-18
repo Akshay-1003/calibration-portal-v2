@@ -127,6 +127,12 @@ export const sidebarConfig: NavGroup[] = [
         icon: <CircleStackIcon className="w-5 h-5" />,
         items: [
           {
+            title: "ISO 286 Calculator",
+            url: "/tools/iso286",
+            icon: <CircleStackIcon className="w-4 h-4" />,
+            permission: { module: "other_masters", action: "view" },
+          },
+          {
             title: "Thread Ring/Plug Masters",
             url: "/masters/thread-ring-plug",
             icon: <CircleStackIcon className="w-4 h-4" />,

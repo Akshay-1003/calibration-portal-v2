@@ -18,12 +18,15 @@ export interface ReminderSnapshot {
 }
 
 export interface PlanningRequest {
+  customer_contacts?: Array<{ name: string; phone: string; email: string }>;
   deliveries?: Array<{ channel: string; destination: string; status: string; attempt_number: number; reason?: string }>;
   id: string;
   organization_id: string;
   organization_name: string;
   laboratory_id: string;
   status: RequestStatus;
+  workflow_status?: string;
+  response_channel?: string;
   version: number;
   planned_date?: string | null;
   note?: string | null;
@@ -37,6 +40,7 @@ export interface PlanningRequest {
 
 export interface PlanningRequestUpdate {
   status: RequestStatus;
+  action?: "request_clarification";
   version: number;
   planned_date?: string;
   note?: string;

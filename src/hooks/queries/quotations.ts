@@ -14,7 +14,6 @@ import {
   calculateQuotationFinalPrice,
   calculateQuotationLineSubtotal,
   calculateQuotationTotals as calculateQuotationTaxTotals,
-  DEFAULT_QUOTATION_HSN_SAC,
   mapQuotationGstTypeToApi,
   normalizeQuotationGstType,
   normalizeQuotationQuantity,
@@ -220,7 +219,9 @@ const normalizeQuotationItem = (raw: unknown, index: number): QuotationItem => {
     toNumberValue(record.quantity ?? record.qty),
   );
   const dimensionMode =
-    basicSize && rangeFrom !== undefined && rangeTo !== undefined
+    isRecord(record.specifications) && record.specifications.quotation_dimension_mode === 'free_text'
+      ? 'free_text'
+      : basicSize && rangeFrom !== undefined && rangeTo !== undefined
       ? 'range_and_basic_size'
       : basicSize
         ? 'basic_size_only'
@@ -242,7 +243,7 @@ const normalizeQuotationItem = (raw: unknown, index: number): QuotationItem => {
     hsn_sac:
       toStringValue(
         record.hsn_sac ?? record.hsnSac ?? record.hsn_code ?? record.hsn,
-      ).trim() || DEFAULT_QUOTATION_HSN_SAC,
+      ).trim(),
     quantity,
     dimension_mode: dimensionMode,
     range_from: rangeFrom,
@@ -263,10 +264,10 @@ const normalizeQuotationItem = (raw: unknown, index: number): QuotationItem => {
           basic_size: basicSize || undefined,
         }),
       specifications: record.specifications,
-      unit: toStringValue(record.unit).trim() || 'mm',
+      unit: record.unit === undefined ? 'mm' : toStringValue(record.unit).trim(),
     }),
     specifications: record.specifications,
-    unit: toStringValue(record.unit).trim() || 'mm',
+    unit: record.unit === undefined ? 'mm' : toStringValue(record.unit).trim(),
     base_price: basePrice,
     discount_type: discountType,
     discount_value: discountValue,
@@ -498,7 +499,7 @@ const buildQuotationCorePayload = (
       ...(trimOptionalString(item.make)
         ? { make: trimOptionalString(item.make) }
         : {}),
-      hsn_sac: trimOptionalString(item.hsn_sac) || DEFAULT_QUOTATION_HSN_SAC,
+      hsn_sac: trimOptionalString(item.hsn_sac) || '',
       quantity: normalizeQuotationQuantity(item.quantity),
       ...(typeof item.range_from === 'number'
         ? { range_from: item.range_from }
@@ -511,9 +512,7 @@ const buildQuotationCorePayload = (
         ? { range_size: trimOptionalString(item.range_size) }
         : {}),
       ...(item.specifications ? { specifications: item.specifications } : {}),
-      ...(trimOptionalString(item.unit)
-        ? { unit: trimOptionalString(item.unit) }
-        : {}),
+      unit: item.unit?.trim() || '',
       base_price: item.base_price,
       ...(normalizeDiscountTypeToApi(item.discount_type)
         ? { discount_type: normalizeDiscountTypeToApi(item.discount_type) }

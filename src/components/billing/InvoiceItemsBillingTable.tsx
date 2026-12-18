@@ -1,5 +1,7 @@
 "use client";
 
+import { quotationInvoiceSpecification } from "../../utils/quotationInvoice";
+
 import React from "react";
 import type { Key } from "@react-types/shared";
 import {
@@ -51,6 +53,7 @@ interface InvoiceItemsBillingTableProps {
   onRowsPerPageChange: (rowsPerPage: number) => void;
   onAddItem: () => void;
   onAddExistingItem?: () => void;
+  onAddCustomItem?: () => void;
   onHsnSelectionChange: (gaugeIndex: number, hsnCodes: string[]) => void;
   onRemoveItem: (gaugeIndex: number) => void;
   onRateChange: (gaugeIndex: number, hsnId: string, rate: string) => void;
@@ -75,6 +78,8 @@ type TableColumnKey =
   | "identification"
   | "specifications"
   | "hsn"
+  | "make"
+  | "rate"
   | "calibration"
   | "repair"
   | "qty"
@@ -97,6 +102,8 @@ const columns: { name: string; uid: TableColumnKey }[] = [
 ];
 
 const COLUMN_LAYOUT: Record<TableColumnKey, string> = {
+  make: "min-w-[110px]",
+  rate: "min-w-[135px]",
   sr_no: 'min-w-[58px] w-[58px]',
   gauge_name: 'min-w-[175px]',
   identification: 'min-w-[150px]',
@@ -116,7 +123,9 @@ function HsnMultiSelect({
   entries,
   onChange,
   isDisabled = false,
+  showCodes = false,
 }: {
+  showCodes?: boolean;
   entries: InvoiceItemHSN[];
   onChange: (values: string[]) => void;
   isDisabled?: boolean;
@@ -131,7 +140,7 @@ function HsnMultiSelect({
   )];
   const selectedNames = entries.map((entry) => entry.hsnCode === RETURN_AS_IS_CODE
     ? "Return as is"
-    : options.find((option) => option.code === entry.hsnCode)?.name || entry.hsnName || entry.hsnCode);
+    : showCodes ? entry.hsnCode : options.find((option) => option.code === entry.hsnCode)?.name || entry.hsnName || entry.hsnCode);
 
   return (
     <div className="w-full min-w-0">
@@ -170,6 +179,7 @@ export default function InvoiceItemsBillingTable({
   onRowsPerPageChange,
   onAddItem,
   onAddExistingItem,
+  onAddCustomItem,
   onHsnSelectionChange,
   onRemoveItem,
   onRateChange,
@@ -193,10 +203,24 @@ export default function InvoiceItemsBillingTable({
     () => rows.map((row, index) => ({ ...row, rowIndex: index, rowKey: `${row.gaugeIndex}-${row.itemData.gaugeItem.id}` })),
     [rows],
   );
-  const tableColumns = React.useMemo(
-    () => columns.filter((column) => column.uid !== "discount" || Boolean(onDiscountChange)),
-    [onDiscountChange],
-  );
+  const customMode = rows.length > 0 && rows.every(row => row.itemData.gaugeItem.item_kind === 'custom');
+  const hasCustomItems = rows.some(row => row.itemData.gaugeItem.item_kind === 'custom');
+  const quotationMode = rows.length > 0 && rows.every(row => row.itemData.gaugeItem.source_type === "quotation");
+  const tableColumns = React.useMemo(() => {
+    const visible = customMode ? [
+      { name: "SR NO", uid: "sr_no" }, { name: "ITEM NAME", uid: "gauge_name" },
+      { name: "SPECIFICATIONS", uid: "specifications" }, { name: "HSN / SAC", uid: "hsn" },
+      { name: "QTY", uid: "qty" }, { name: "RATE", uid: "rate" },
+      { name: "DISCOUNT", uid: "discount" }, { name: "AMOUNT", uid: "amount" }, { name: "ACTION", uid: "actions" },
+    ] as { name: string; uid: TableColumnKey }[] : quotationMode ? [
+      { name: "SR NO", uid: "sr_no" }, { name: "EQUIPMENT NAME", uid: "gauge_name" },
+      { name: "SERIAL NO", uid: "identification" }, { name: "MAKE", uid: "make" },
+      { name: "SPECIFICATIONS", uid: "specifications" }, { name: "HSN / SAC", uid: "hsn" },
+      { name: "QTY", uid: "qty" }, { name: "UNIT PRICE", uid: "rate" },
+      { name: "DISCOUNT", uid: "discount" }, { name: "AMOUNT", uid: "amount" }, { name: "ACTION", uid: "actions" },
+    ] as { name: string; uid: TableColumnKey }[] : hasCustomItems ? columns.flatMap(column => column.uid === "qty" ? [column, { name: "RATE", uid: "rate" } as const] : [column]) : columns;
+    return visible.filter(column => column.uid !== "discount" || Boolean(onDiscountChange));
+  }, [quotationMode, customMode, hasCustomItems, onDiscountChange]);
 
   const showingFrom = totalRows === 0 ? 0 : (page - 1) * rowsPerPage + 1;
   const showingTo = totalRows === 0 ? 0 : Math.min(page * rowsPerPage, totalRows);
@@ -209,7 +233,18 @@ export default function InvoiceItemsBillingTable({
       const { gaugeIndex, itemData, amount, rowIndex, quantity, calibrationEntry, repairEntry, otherEntries } = row;
       const allEntries = [...otherEntries, calibrationEntry, repairEntry].filter((entry): entry is InvoiceItemHSN => Boolean(entry));
 
-      switch (columnKey) {
+      if (itemData.gaugeItem.item_kind === 'custom') {
+      if (columnKey === 'gauge_name' || columnKey === 'specifications') {
+        const field = columnKey === 'gauge_name' ? 'master_gauge_name' : 'specification';
+        return <Input aria-label={columnKey === 'gauge_name' ? 'Item name' : 'Item specification'} placeholder={columnKey === 'gauge_name' ? 'Enter item name' : 'Optional specification'} value={String(itemData.gaugeItem[field] || '')} onChange={event => onGaugeFieldChange(gaugeIndex, field, event.target.value)} readOnly={isReadOnly} className="w-full" />;
+      }
+      if (columnKey === 'calibration' || columnKey === 'repair' || columnKey === 'identification') return <span>-</span>;
+      if (columnKey === 'hsn') return <Input aria-label="Item HSN / SAC" placeholder="Optional HSN / SAC" value={allEntries[0]?.hsnCode || ''} onChange={event => onHsnSelectionChange(gaugeIndex, [event.target.value])} readOnly={isReadOnly} className="w-full" />;
+    }
+    switch (columnKey) {
+      case "make": return <span className="text-sm text-slate-700">{itemData.gaugeItem.make || "-"}</span>;
+      case "rate": return <div className="space-y-1">{allEntries.map(entry => <Input key={entry.id} aria-label="Unit price" type="number" value={entry.rate} onChange={event => onRateChange(gaugeIndex, entry.id, event.target.value)} disabled={isReadOnly} min="0" step="0.01" className="w-full" />)}</div>;
+
         case "sr_no":
           return (
             <div className="text-center text-sm font-medium text-slate-500">
@@ -269,6 +304,7 @@ export default function InvoiceItemsBillingTable({
             </div>
           );
         case "identification":
+        if (itemData.gaugeItem.source_type === "quotation") return <span className="text-sm">{itemData.gaugeItem.serial_number || itemData.gaugeItem.identification_number || "-"}</span>;
           return itemData.isManual ? (
             <div className="w-full space-y-1.5">
               <Input
@@ -298,6 +334,7 @@ export default function InvoiceItemsBillingTable({
             </div>
           );
         case "specifications":
+          if (itemData.gaugeItem.source_type === "quotation") return <div className="whitespace-pre-wrap break-words text-sm text-slate-600">{quotationInvoiceSpecification(itemData.gaugeItem as unknown as Record<string, unknown>)}</div>;
           return itemData.isManual ? (
             <Input
               aria-label="Specification"
@@ -325,8 +362,8 @@ export default function InvoiceItemsBillingTable({
         case "hsn":
           return (
             <div className="space-y-2">
-              <HsnMultiSelect entries={allEntries} isDisabled={isReadOnly} onChange={(codes) => onHsnSelectionChange(gaugeIndex, codes)} />
-              {otherEntries.map((entry) => isReturnAsIsEntry(entry)
+              <HsnMultiSelect showCodes={quotationMode} entries={allEntries} isDisabled={isReadOnly} onChange={(codes) => onHsnSelectionChange(gaugeIndex, codes)} />
+              {!quotationMode && otherEntries.map((entry) => isReturnAsIsEntry(entry)
                 ? <div key={entry.id} className="text-xs font-medium text-slate-700">Return as is</div>
                 : <div key={entry.id} className="flex items-center gap-1"><span className="min-w-[48px] text-[11px] text-slate-500">{entry.hsnCode}</span><Input aria-label={`${entry.hsnName || entry.hsnCode} rate`} type="number" value={entry.rate} onChange={(event) => onRateChange(gaugeIndex, entry.id, event.target.value)} disabled={isReadOnly} min="0" step="0.01" /></div>)}
             </div>
@@ -353,9 +390,9 @@ export default function InvoiceItemsBillingTable({
           return (
             <div className="space-y-1.5">
               {allEntries.map((entry) => <div key={entry.id} className="flex min-w-[155px] items-center gap-1">
-              <span className="w-[42px] truncate text-[11px] text-slate-500" title={`${entry.hsnCode} ${entry.hsnName}`}>{entry.hsnCode === RETURN_AS_IS_CODE ? "Return" : entry.hsnCode}</span>
-              <Select aria-label={`${entry.hsnCode} discount type`} value={entry.discountType || "none"} isDisabled={isReadOnly || !onDiscountChange} onSelectionChange={(key) => key && onDiscountChange?.(gaugeIndex, entry.id, String(key) as 'none' | 'percentage' | 'flat', entry.discountValue || '')}>
-                <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>
+              {allEntries.length > 1 && <span className="w-[42px] truncate text-[11px] text-slate-500" title={`${entry.hsnCode} ${entry.hsnName}`}>{entry.hsnCode === RETURN_AS_IS_CODE ? "Return" : entry.hsnCode}</span>}
+              <Select aria-label={`${entry.hsnCode} discount type`} selectedKey={entry.discountType || "none"} isDisabled={isReadOnly || !onDiscountChange} onSelectionChange={(key) => key && onDiscountChange?.(gaugeIndex, entry.id, String(key) as 'none' | 'percentage' | 'flat', entry.discountValue || '')}>
+                <Select.Trigger className="min-w-[72px]"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>
                   <ListBox.Item id="none" textValue="None">None<ListBox.ItemIndicator /></ListBox.Item><ListBox.Item id="percentage" textValue="%">%<ListBox.ItemIndicator /></ListBox.Item><ListBox.Item id="flat" textValue="₹">₹<ListBox.ItemIndicator /></ListBox.Item>
                 </ListBox></Select.Popover>
               </Select>
@@ -404,6 +441,7 @@ export default function InvoiceItemsBillingTable({
       onRemoveItem,
       page,
       rowsPerPage,
+      quotationMode,
     ],
   );
 
@@ -413,6 +451,7 @@ export default function InvoiceItemsBillingTable({
         {!isReadOnly && (
           <>
             <Button type="button" onPress={onAddItem} variant="primary" className="h-9 rounded-xl px-4 text-sm font-semibold text-white">Add Item</Button>
+            {onAddCustomItem && <Button type="button" onPress={onAddCustomItem} variant="secondary">Add Custom Item</Button>}
             {onAddExistingItem && <Button type="button" onPress={onAddExistingItem} variant="secondary" className="h-9 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700">Add Existing Item</Button>}
           </>
         )}

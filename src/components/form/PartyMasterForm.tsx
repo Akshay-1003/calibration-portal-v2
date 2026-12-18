@@ -21,6 +21,8 @@ import {
   ListBox,
   Select,
   Checkbox,
+  SearchField,
+  Label,
 } from "@heroui/react";
 
 interface PartyMasterFormProps {
@@ -68,18 +70,25 @@ const FormAutocomplete = ({
   placeholder: string;
   disabled?: boolean;
 }) => (
-  <Autocomplete className="w-full" selectedKey={value || null} onSelectionChange={(key) => onChange(key ? String(key) : '')} isDisabled={disabled}>
+  <Autocomplete aria-label={placeholder} placeholder={placeholder} className="w-full" selectedKey={value || null} onSelectionChange={(key) => onChange(key ? String(key) : '')} isDisabled={disabled}>
     <Autocomplete.Trigger>
-      <Autocomplete.Filter>
-        <Input aria-label={placeholder} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} />
-      </Autocomplete.Filter>
+      <Autocomplete.Value />
       <Autocomplete.Indicator />
     </Autocomplete.Trigger>
-    <Autocomplete.Popover><ListBox>{options.map((option) => (
+    <Autocomplete.Popover>
+      <Autocomplete.Filter filter={(text, query) => text.toLocaleLowerCase().includes(query.toLocaleLowerCase())}>
+        <SearchField>
+          <SearchField.Group>
+            <SearchField.Input aria-label={placeholder} placeholder={placeholder} />
+          </SearchField.Group>
+        </SearchField>
+        <ListBox>{options.map((option) => (
       <ListBox.Item key={option.key} id={option.key} textValue={option.label}>
         {option.label}<ListBox.ItemIndicator />
       </ListBox.Item>
-    ))}</ListBox></Autocomplete.Popover>
+        ))}</ListBox>
+      </Autocomplete.Filter>
+    </Autocomplete.Popover>
   </Autocomplete>
 );
 
@@ -590,7 +599,9 @@ const PartyMasterForm = ({
                 />
               </FormField>
 
-              <div className="md:col-span-2 xl:col-span-4 flex flex-col gap-3 rounded-md border border-gray-200 bg-gray-50 p-3 md:flex-row md:items-center md:gap-6">
+              <div role="group" aria-labelledby="conformity-assessment-title" className="md:col-span-2 xl:col-span-4 min-w-0 rounded-md border border-gray-200 bg-gray-50 p-4">
+                <h2 id="conformity-assessment-title" className="mb-4 text-base font-semibold text-gray-900">Conformity Assessment</h2>
+                <div className="flex flex-col gap-4">
                 <Controller
                   name="contract.conformity_statement"
                   control={control}
@@ -599,7 +610,10 @@ const PartyMasterForm = ({
                       isSelected={field.value || false}
                       onChange={field.onChange}
                     >
-                      Confirmatory Required
+                      <Checkbox.Content className="items-start gap-3">
+                        <Checkbox.Control className="mt-0.5 shrink-0 border border-blue-300 shadow-none"><Checkbox.Indicator /></Checkbox.Control>
+                        <Label className="text-sm text-gray-700">Statement of Conformity Required</Label>
+                      </Checkbox.Content>
                     </Checkbox>
                   )}
                 />
@@ -611,11 +625,14 @@ const PartyMasterForm = ({
                       isSelected={field.value || false}
                       onChange={field.onChange}
                     >
-                      Confirmatory Accepted (If applicable, the decision rule has been discussed, understood, and accepted)
-
+                      <Checkbox.Content className="items-start gap-3">
+                        <Checkbox.Control className="mt-0.5 shrink-0 border border-blue-300 shadow-none"><Checkbox.Indicator /></Checkbox.Control>
+                        <Label className="text-sm text-gray-700">Decision Rule Agreed (The applicable decision rule has been communicated to and agreed upon by the customer.)</Label>
+                      </Checkbox.Content>
                     </Checkbox>
                   )}
                 />
+                </div>
               </div>
             </div>
 

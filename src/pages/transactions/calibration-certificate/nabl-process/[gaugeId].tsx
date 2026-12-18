@@ -1,3 +1,4 @@
+import { InwardIntegrityPanel } from "../../../../components/form/InwardIntegrityPanel";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useParams, useLocation } from "react-router-dom";
 import { Button } from "../../../../components/ui/button";
@@ -670,6 +671,7 @@ const NablCalibrationProcessPage = () => {
           API_ENDPOINTS.GAUGES.INWARD_RECORD(inwardGaugeRecordId, inward_id),
           {
             ...gaugeUpdateData,
+            expected_revision: (gaugeData as { revision?: number }).revision || 1,
             manf_serial_number: gaugeUpdateData.serial_number,
             master_gauge_id: gaugeData.master_gauge_id,
           }
@@ -691,6 +693,7 @@ const NablCalibrationProcessPage = () => {
         });
 
         const payloadWithEquipments = {
+          expected_revision: (gaugeData as { revision?: number }).revision || 1,
           observations: certificateObservations,
           equipment_ids: selectedEquipmentIds,
           status: "calibration_completed",
@@ -916,6 +919,7 @@ const NablCalibrationProcessPage = () => {
   }
   return (
     <>
+      {gaugeData && <InwardIntegrityPanel recordId={gaugeData.id} inwardId={gaugeData.inward_id} />}
       <div className="min-h-auto bg-white rounded-md border border-gray-200">
       <div>
         {/* Header Section */}

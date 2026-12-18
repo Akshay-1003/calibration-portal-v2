@@ -1,3 +1,4 @@
+import { quotationInvoiceSpecification } from "../../utils/quotationInvoice";
 import { InvoiceData, InvoiceItem } from './InvoiceTemplate';
 import { OutwardGaugeItem } from '../../store/outwardStore';
 import { Invoice } from '../../types/types';
@@ -243,7 +244,7 @@ export const transformInvoiceToInvoiceData = (
   const invoiceItems: InvoiceItem[] = [];
   let srNo = 1;
 
-  invoice.invoice_details.billing_items.forEach((billingItem) => {
+  invoice.invoice_details.billing_items.forEach((billingItem, billingItemIndex) => {
     const billingItemRecord = billingItem as unknown as UnknownRecord;
 
     billingItem.billing_components.forEach((component, componentIndex) => {
@@ -260,6 +261,10 @@ export const transformInvoiceToInvoiceData = (
         billingItem.master_gauge_name,
       );
 
+      const isCustomItem = billingItem.item_kind === 'custom';
+      const isQuotationItem = billingItem.source_type === 'quotation';
+      const displaySpecification = isQuotationItem ? quotationInvoiceSpecification(billingItemRecord) : formattedSpec;
+
       // Determine repair_new and calibration_charge based on process
       const isRepair = !returnAsIs && component.process?.toLowerCase() === 'repair';
       const repairNew = isRepair ? rate : 0.0;
@@ -267,25 +272,28 @@ export const transformInvoiceToInvoiceData = (
 
       const serviceDescription = returnAsIs ? 'Returned as is - no calibration or repair' : (component as any).description || (isRepair ? 'Repair / Servicing' : 'Calibration');
       const isServiceChild = componentIndex > 0;
-      const groupKey = `${billingItem.inward_id || ''}|${billingItem.gauge_id || ''}|${billingItem.master_gauge_name || ''}|${billingItem.identification_number || ''}|${formattedSpec}`;
+      const groupKey = isCustomItem || isQuotationItem ? `quotation-item:${billingItemIndex}` : `${billingItem.inward_id || ''}|${billingItem.gauge_id || ''}|${billingItem.master_gauge_name || ''}|${billingItem.identification_number || ''}|${formattedSpec}`;
       invoiceItems.push({
         sr_no: srNo++,
         gauge_name: returnAsIs
           ? `${billingItem.master_gauge_name || '-'}\nReturned as is - no calibration or repair`
-          : billingItem.master_gauge_name || '-',
-        identification_number: isServiceChild ? '' : billingItem.identification_number || '-',
-        dc_no: firstText([billingItemRecord.client_dc_no, billingItemRecord.dc_no], '-'),
-        specification: formattedSpec,
-        hsn: returnAsIs ? '-' : (component as any).hsn_sac || getProcessHsn(component.process),
-        repair_new: repairNew,
-        calibration_charge: calibrationCharge,
+          : (isQuotationItem ? billingItem.gauge_name : undefined) || billingItem.master_gauge_name || '-',
+        identification_number: isServiceChild ? '' : (isQuotationItem ? billingItem.serial_number : billingItem.identification_number) || '-',
+        dc_no: isQuotationItem ? firstText([billingItemRecord.make], '-') : firstText([billingItemRecord.client_dc_no, billingItemRecord.dc_no], '-'),
+        specification: isCustomItem ? firstText([billingItemRecord.specifications && (billingItemRecord.specifications as UnknownRecord).value], '-') : displaySpecification,
+        hsn: returnAsIs ? '-' : (component as any).hsn_sac || (isCustomItem ? '-' : getProcessHsn(component.process)),
+        product_item: isCustomItem || isQuotationItem,
+        repair_new: isCustomItem || isQuotationItem ? 0 : repairNew,
+        calibration_charge: isCustomItem || isQuotationItem ? 0 : calibrationCharge,
         qty: qty,
+        unit_price: rate,
+        discount_percentage: (isQuotationItem || isCustomItem) && component.discount_type === 'percentage' ? component.discount_value : undefined,
         amount: amount,
         discount_amount: discountAmount,
         service_description: serviceDescription,
         is_service_child: isServiceChild,
         standard_specification_id: getStandardSpecificationId(billingItem.specifications),
-        instrument_quantity: billingItem.instrument_quantity || 1,
+        instrument_quantity: isCustomItem ? qty : billingItem.instrument_quantity || 1,
         group_key: groupKey,
       });
     });
@@ -316,6 +324,7 @@ export const transformInvoiceToInvoiceData = (
     ? calculateInvoiceTotalsFromAmount({
         subtotal: total,
         discountAmount: lineDiscount,
+        chargesBeforeGst: invoiceDetails.charges_before_gst === true,
         packing: packingForwardingCharges,
         courier: courierTransportCharges,
         cgstAmount: invoiceDetails.cgst ?? undefined,
@@ -325,8 +334,11 @@ export const transformInvoiceToInvoiceData = (
         subtotal: total,
         discountBase: calibrationGrossSubtotal || total,
         discountPercent: legacyDiscountPercent,
+        chargesBeforeGst: invoiceDetails.charges_before_gst === true,
         packing: packingForwardingCharges,
         courier: courierTransportCharges,
+        cgstAmount: invoiceDetails.cgst ?? undefined,
+        sgstAmount: invoiceDetails.sgst ?? undefined,
         cgstRate: DEFAULT_CGST_RATE,
         sgstRate: DEFAULT_SGST_RATE,
       });
@@ -342,8 +354,8 @@ export const transformInvoiceToInvoiceData = (
   const clientAddress = buildAddress(invoice.client_details?.address);
 
   // Calculate GST rates from amounts
-  const sgstRate = totals.sgstRate || DEFAULT_SGST_RATE;
-  const cgstRate = totals.cgstRate || DEFAULT_CGST_RATE;
+  const sgstRate = totals.sgstRate;
+  const cgstRate = totals.cgstRate;
 
   return {
     // Company Information
@@ -354,6 +366,9 @@ export const transformInvoiceToInvoiceData = (
     company_logo: firmDetails.company_logo,
 
     // Invoice Information
+    invoice_type: invoice.invoice_type,
+    quotation_number: invoice.quotation_number ?? undefined,
+    quotation_date: invoice.quotation_date ?? undefined,
     invoice_number: invoice.invoice_number,
     billing_date: resolveBillingDate(invoiceRecord),
     outward_no: getInvoiceOutwardNumbers(invoiceRecord),
@@ -373,6 +388,7 @@ export const transformInvoiceToInvoiceData = (
     // Summary
     total: total,
     total_qty: totalQty,
+    charges_before_gst: invoiceDetails.charges_before_gst === true,
     packing_forwarding_charges: packingForwardingCharges,
     courier_transport_charges: courierTransportCharges,
     discount_amount: discountAmount,
@@ -395,6 +411,7 @@ export const transformInvoiceToInvoiceData = (
     pan_no: firmDetails.pan_no,
     pdf_columns: normalizeInvoicePdfColumns(invoiceDetails.pdf_columns, pdfItems, {
       autoEnableServiceColumns: false,
+      quotationMode: invoice.invoice_type === 'quotation',
       preferModernServiceColumns: invoiceDetails.pdf_columns_user_configured === false && !invoiceDetails.pdf_columns,
     }),
     pdf_columns_user_configured: invoiceDetails.pdf_columns_user_configured,
@@ -415,7 +432,7 @@ export const transformInvoiceItemsToInvoiceData = (
   const invoiceItems: InvoiceItem[] = [];
   let srNo = 1;
 
-  invoiceItemsData.forEach((itemData) => {
+  invoiceItemsData.forEach((itemData, itemIndex) => {
     const gaugeRecord = itemData.gaugeItem as unknown as UnknownRecord;
 
     itemData.hsnEntries.forEach((hsnEntry, componentIndex) => {
@@ -444,7 +461,10 @@ export const transformInvoiceItemsToInvoiceData = (
       );
 
       // Get DC No
-      const dcNo = firstText([gaugeRecord.client_dc_no, gaugeRecord.dc_no], '-');
+      const isCustomItem = gaugeRecord.item_kind === 'custom';
+      const isQuotationItem = gaugeRecord.source_type === 'quotation';
+      const displaySpecification = isQuotationItem ? quotationInvoiceSpecification(gaugeRecord) : formattedSpec;
+      const dcNo = isQuotationItem ? firstText([gaugeRecord.make], '-') : firstText([gaugeRecord.client_dc_no, gaugeRecord.dc_no], '-');
 
       // Determine repair_new and calibration_charge based on HSN
       const isRepair = !returnAsIs && (hsnEntry.hsnCode === '998347' || hsnEntry.hsnName.toLowerCase().includes('repair'));
@@ -452,26 +472,29 @@ export const transformInvoiceItemsToInvoiceData = (
       const calibrationCharge = !isRepair ? rate : 0.0;
       const serviceDescription = returnAsIs ? 'Returned as is - no calibration or repair' : hsnEntry.description || (isRepair ? 'Repair / Servicing' : 'Calibration');
       const isServiceChild = componentIndex > 0;
-      const groupKey = `${firstText([gaugeRecord.id, gaugeRecord.gauge_id], '')}|${firstText([itemData.gaugeItem.master_gauge_name, gaugeRecord.gauge_name], '')}|${itemData.gaugeItem.identification_number || ''}|${formattedSpec}`;
+      const groupKey = isCustomItem || isQuotationItem ? `quotation-item:${itemIndex}` : `${firstText([gaugeRecord.id, gaugeRecord.gauge_id], '')}|${firstText([itemData.gaugeItem.master_gauge_name, gaugeRecord.gauge_name], '')}|${itemData.gaugeItem.identification_number || ''}|${formattedSpec}`;
 
       invoiceItems.push({
         sr_no: srNo++,
         gauge_name: returnAsIs
           ? `${firstText([itemData.gaugeItem.master_gauge_name, gaugeRecord.gauge_name], '-')}\nReturned as is - no calibration or repair`
           : firstText([itemData.gaugeItem.master_gauge_name, gaugeRecord.gauge_name], '-'),
-        identification_number: isServiceChild ? '' : itemData.gaugeItem.identification_number || itemData.gaugeItem.manf_serial_number || '-',
+        identification_number: isServiceChild ? '' : (isQuotationItem ? firstText([gaugeRecord.serial_number]) : '') || itemData.gaugeItem.identification_number || itemData.gaugeItem.manf_serial_number || '-',
         dc_no: isServiceChild ? '' : dcNo,
-        specification: isServiceChild ? '' : formattedSpec,
+        specification: isServiceChild ? '' : isCustomItem ? firstText([gaugeRecord.specification, (gaugeRecord.specifications as UnknownRecord)?.value], '-') : displaySpecification,
         hsn: returnAsIs ? '-' : hsnEntry.hsnCode,
-        repair_new: repairNew,
-        calibration_charge: calibrationCharge,
+        product_item: isCustomItem || isQuotationItem,
+        repair_new: isCustomItem || isQuotationItem ? 0 : repairNew,
+        calibration_charge: isCustomItem || isQuotationItem ? 0 : calibrationCharge,
         qty: qty,
+        unit_price: rate,
+        discount_percentage: (isQuotationItem || isCustomItem) && hsnEntry.discountType === 'percentage' ? Number(hsnEntry.discountValue || 0) : undefined,
         amount: amount,
         discount_amount: discountAmount,
         service_description: serviceDescription,
         is_service_child: isServiceChild,
         standard_specification_id: getStandardSpecificationId(specification),
-        instrument_quantity: itemData.gaugeItem.instrument_quantity || 1,
+        instrument_quantity: isCustomItem ? qty : itemData.gaugeItem.instrument_quantity || 1,
         group_key: groupKey,
       });
     });
@@ -519,6 +542,7 @@ export const transformInvoiceItemsToInvoiceData = (
     ? calculateInvoiceTotalsFromAmount({
         subtotal: total,
         discountAmount: lineDiscount,
+        chargesBeforeGst: savedDetails.charges_before_gst === true,
         packing: packingForwardingCharges,
         courier: courierTransportCharges,
         cgstAmount: savedDetails.cgst === undefined ? undefined : toNumber(savedDetails.cgst),
@@ -530,8 +554,11 @@ export const transformInvoiceItemsToInvoiceData = (
         subtotal: total,
         discountBase: calibrationGrossSubtotal || total,
         discountPercent: legacyDiscountPercent,
+        chargesBeforeGst: savedDetails.charges_before_gst === true,
         packing: packingForwardingCharges,
         courier: courierTransportCharges,
+        cgstAmount: savedDetails.cgst === undefined ? undefined : toNumber(savedDetails.cgst),
+        sgstAmount: savedDetails.sgst === undefined ? undefined : toNumber(savedDetails.sgst),
         cgstRate,
         sgstRate,
       });
@@ -565,6 +592,9 @@ export const transformInvoiceItemsToInvoiceData = (
     company_logo: firmDetails.company_logo,
 
     // Invoice Information
+    invoice_type: savedInvoiceRecord.invoice_type as 'standard' | 'quotation' | undefined,
+    quotation_number: firstText([savedInvoiceRecord.quotation_number]) || undefined,
+    quotation_date: firstText([savedInvoiceRecord.quotation_date]) || undefined,
     invoice_number: invoiceNumber,
     billing_date: billingDate,
     outward_no: getInvoiceOutwardNumbers(savedInvoiceRecord),
@@ -584,6 +614,7 @@ export const transformInvoiceItemsToInvoiceData = (
     // Summary
     total: total,
     total_qty: totalQty,
+    charges_before_gst: savedDetails.charges_before_gst === true,
     packing_forwarding_charges: packingForwardingCharges,
     courier_transport_charges: courierTransportCharges,
     discount_amount: discountAmount,
@@ -606,6 +637,7 @@ export const transformInvoiceItemsToInvoiceData = (
     pan_no: firmDetails.pan_no,
     pdf_columns: normalizeInvoicePdfColumns(toRecord(savedDetails.pdf_columns), pdfItems, {
       autoEnableServiceColumns: false,
+      quotationMode: savedInvoiceRecord.invoice_type === 'quotation',
       preferModernServiceColumns: savedDetails.pdf_columns_user_configured === false && !savedDetails.pdf_columns,
     }),
     pdf_columns_user_configured: Boolean(savedDetails.pdf_columns_user_configured),

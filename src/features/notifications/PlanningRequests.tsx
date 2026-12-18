@@ -38,24 +38,25 @@ export function PlanningRequests() {
   const [note, setNote] = useState("");
   const [internalNote, setInternalNote] = useState("");
   const [reason, setReason] = useState("");
+  const [clarification, setClarification] = useState(false);
   const canEdit = ["lab_admin", "lab_manager", "lab_engineer", "super_admin", "superadmin", "org_admin", "org_manager"].includes(user?.role ?? "") && canEditModule("inward");
   const mutation = useMutation({
     mutationFn: () => {
       if (!selected) throw new Error("Select a request");
-      return notificationApi.updatePlanningRequest(selected.id, { status: target, version: selected.version,
+      return notificationApi.updatePlanningRequest(selected.id, { status: clarification ? selected.status : target, action: clarification ? "request_clarification" : undefined, version: selected.version,
         planned_date: planned || undefined, note, internal_note: internalNote, reason });
     },
-    onSuccess: (request) => { setSelected(request); setTarget(transitions[request.status][0] ?? request.status);
+    onSuccess: (request) => { setClarification(false); setSelected(request); setTarget(transitions[request.status][0] ?? request.status);
       queryClient.invalidateQueries({ queryKey: ["calibration-requests"] });
       queryClient.invalidateQueries({ queryKey: ["notifications"] }); toast.success("Request updated"); },
     onError: () => { toast.error("Unable to update request. Refresh and check the request status and required fields."); },
   });
   const records = query.data?.requests ?? [];
-  const open = (request: PlanningRequest) => { setSelected(request); setTarget(transitions[request.status][0] ?? request.status);
+  const open = (request: PlanningRequest) => { setClarification(false); setSelected(request); setTarget(transitions[request.status][0] ?? request.status);
     setPlanned(request.planned_date ?? ""); setNote(request.note ?? ""); setInternalNote(request.internal_note ?? ""); setReason(""); };
   const cell = (request: PlanningRequest, id: string) => {
     if (id === "organization") return request.organization_name;
-    if (id === "status") return request.status.replaceAll("_", " ");
+    if (id === "status") return (request.workflow_status || request.status).replaceAll("_", " ");
     if (id === "gauges") return request.items.length;
     if (id === "planned") return request.planned_date ?? "—";
     return <Button size="sm" variant="secondary" onPress={() => open(request)}>View request</Button>;
@@ -84,23 +85,32 @@ export function PlanningRequests() {
     </div>
     {detail.data && !selected && <Button size="sm" onPress={() => open(detail.data!)}>Open requested calibration details</Button>}
     {selected && <form className="space-y-3 border-t border-gray-200 pt-4" onSubmit={e => { e.preventDefault(); mutation.mutate(); }}>
-      <div className="flex justify-between"><h4 className="font-semibold">{selected.organization_name} — {selected.status.replaceAll("_", " ")}</h4>
+      <div className="flex justify-between"><h4 className="font-semibold">{selected.organization_name} — {(selected.workflow_status || selected.status).replaceAll("_", " ")}</h4>
         <Button size="sm" variant="secondary" onPress={() => setSelected(null)}>Close</Button></div>
       <ul className="space-y-2 text-sm">{selected.items.map(({ snapshot: s }) => <li key={s.cycle_key} className="rounded-md border border-gray-200 p-2">
         {s.gauge_name} · {s.identification_number ?? "—"} · Due {s.due_date} · Last calibration {s.last_calibration_date}
         <p className="text-xs text-gray-500">Serial: {s.manf_serial_number || "—"} · {formatSpecificationForPrint(s.specifications, s.unit || "mm", s.gauge_name)} · Certificate: {s.last_certificate_no || "—"}</p>
       </li>)}</ul>
+      {selected.customer_contacts?.map((contact, index) => <p key={index} className="flex gap-3 text-sm">
+        {contact.name}{contact.phone && <a className="text-blue-600" href={`tel:${contact.phone.replace(/[^+0-9]/g, "")}`}>Contact customer</a>}
+        {contact.email && <a className="text-blue-600" href={`mailto:${encodeURIComponent(contact.email)}`}>Email customer</a>}
+      </p>)}
       <details className="text-sm"><summary className="cursor-pointer">Channel delivery status</summary>
         <ul className="mt-2 space-y-1">{selected.deliveries?.map((delivery, index) => <li key={index}>
           {delivery.channel} · {delivery.destination} · {delivery.status} · Attempt {delivery.attempt_number} {delivery.reason}
         </li>)}</ul>
       </details>
       {canEdit && transitions[selected.status].length > 0 && <>
+        <div className="flex gap-2">
+          {selected.status !== "cancelled" && <Button type="button" size="sm" onPress={() => setClarification(true)}>Request clarification</Button>}
+          {selected.status !== "cancelled" && <Button type="button" size="sm" onPress={() => { setClarification(false); setTarget("cancelled"); }}>Reject / cancel request</Button>}
+        </div>
+        {clarification && <p className="text-sm">Add a customer-visible clarification note, then save. The request stays open.</p>}
         <div className="grid gap-3 md:grid-cols-2">
-          <label className="text-sm">Action<select className={inputClass} value={target} onChange={e => setTarget(e.target.value as RequestStatus)}>
+          <label className="text-sm">Action<select className={inputClass} value={target} onChange={e => { setClarification(false); setTarget(e.target.value as RequestStatus); }}>
             {transitions[selected.status].map(s => <option key={s} value={s}>{selected.status === "cancelled" ? "Reopen and acknowledge" : s.replaceAll("_", " ")}</option>)}</select></label>
           <label className="text-sm">Planned date<input type="date" className={inputClass} required={target === "scheduled"} value={planned} onChange={e => setPlanned(e.target.value)} /></label>
-          <label className="text-sm">Customer-visible note<textarea className={inputClass} value={note} onChange={e => setNote(e.target.value)} /></label>
+          <label className="text-sm">Customer-visible note<textarea className={inputClass} required={clarification} value={note} onChange={e => setNote(e.target.value)} /></label>
           <label className="text-sm">Internal note<textarea className={inputClass} value={internalNote} onChange={e => setInternalNote(e.target.value)} /></label>
         </div>
         {target === "cancelled" && <label className="block text-sm">Cancellation reason<input required className={inputClass} value={reason} onChange={e => setReason(e.target.value)} /></label>}

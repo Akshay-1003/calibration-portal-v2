@@ -1,7 +1,6 @@
 import { formatSpecificationForPrint } from './specificationPrintFormatter';
 import { clampPercentage, roundCurrency } from './invoiceCalculations';
 
-export const DEFAULT_QUOTATION_HSN_SAC = '998346';
 export const DEFAULT_QUOTATION_CGST_RATE = 9;
 export const DEFAULT_QUOTATION_SGST_RATE = 9;
 export const DEFAULT_QUOTATION_IGST_RATE = 18;
@@ -164,18 +163,9 @@ export const resolveQuotationRangeSize = ({
   specifications?: unknown;
   unit?: string | null;
 }) => {
-  const formattedSpecification = formatSpecificationForPrint(
-    specifications,
-    unit?.trim() || 'mm',
-  ).trim();
-
-  if (formattedSpecification && formattedSpecification !== '-') {
-    return formattedSpecification;
-  }
-
   const trimmedRange = rangeSize?.trim();
   if (!trimmedRange) {
-    return '-';
+    return formatSpecificationForPrint(specifications, unit === undefined ? 'mm' : unit?.trim() || '').trim() || '-';
   }
 
   const unitLabel = unit?.trim();

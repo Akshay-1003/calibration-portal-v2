@@ -4,6 +4,7 @@
  */
 
 import { ENV } from '../config/env';
+import { extractErrorMessage } from '../../utils/extractErrorMessage';
 import { getCurrentAccessToken } from '../../features/auth/utils/authTokenAccessor';
 import { useAuthStore } from '../../features/auth/store/authStore';
 
@@ -98,7 +99,7 @@ class ApiClient {
         // Parse error response if it's JSON
         try {
           const errorData = JSON.parse(errorText);
-          errorMessage = errorData.message || errorData.error || errorMessage;
+          errorMessage = extractErrorMessage(errorData, `Request failed (HTTP ${response.status})`);
         } catch {
           // If not JSON, use the text as is
         }

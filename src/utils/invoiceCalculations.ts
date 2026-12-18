@@ -46,8 +46,11 @@ export interface InvoiceTotalsFromPercentageInput {
   discountPercent: number;
   packing: number;
   courier: number;
+  chargesBeforeGst?: boolean;
   cgstRate: number;
   sgstRate: number;
+  cgstAmount?: number;
+  sgstAmount?: number;
 }
 
 export interface InvoiceTotalsFromAmountInput {
@@ -55,11 +58,19 @@ export interface InvoiceTotalsFromAmountInput {
   discountAmount: number;
   packing: number;
   courier: number;
+  chargesBeforeGst?: boolean;
   cgstRate?: number;
   sgstRate?: number;
   cgstAmount?: number;
   sgstAmount?: number;
 }
+
+const resolveInvoiceTax = (base: number, rate: number | undefined, amount: number | undefined) => {
+  if (base <= 0) return { rate: 0, amount: 0 };
+  const selectedRate = clampPercentage(rate ?? 9);
+  const taxAmount = roundCurrency(Math.max(0, amount === undefined ? base * selectedRate / 100 : toFiniteNumber(amount)));
+  return { rate: amount === undefined ? selectedRate : clampPercentage(taxAmount / base * 100), amount: taxAmount };
+};
 
 export const calculateInvoiceTotalsFromPercentage = (
   input: InvoiceTotalsFromPercentageInput,
@@ -68,16 +79,16 @@ export const calculateInvoiceTotalsFromPercentage = (
   const discountPercent = clampPercentage(input.discountPercent);
   const packing = roundCurrency(input.packing);
   const courier = roundCurrency(input.courier);
-  const cgstRate = clampPercentage(input.cgstRate);
-  const sgstRate = clampPercentage(input.sgstRate);
 
   const discountBase = roundCurrency(Math.min(subtotal, Math.max(0, input.discountBase ?? subtotal)));
   const discountAmount = roundCurrency((discountBase * discountPercent) / 100);
-  const taxableAmount = roundCurrency(Math.max(0, subtotal - discountAmount));
-  const cgstAmount = roundCurrency((taxableAmount * cgstRate) / 100);
-  const sgstAmount = roundCurrency((taxableAmount * sgstRate) / 100);
+  const taxableAmount = roundCurrency(Math.max(0, subtotal - discountAmount) + (input.chargesBeforeGst ? packing + courier : 0));
+  const cgst = resolveInvoiceTax(taxableAmount, input.cgstRate, input.cgstAmount);
+  const sgst = resolveInvoiceTax(taxableAmount, input.sgstRate, input.sgstAmount);
+  const cgstRate = cgst.rate, sgstRate = sgst.rate;
+  const cgstAmount = cgst.amount, sgstAmount = sgst.amount;
   const finalAmount = roundCurrency(
-    taxableAmount + packing + courier + cgstAmount + sgstAmount,
+    taxableAmount + (input.chargesBeforeGst ? 0 : packing + courier) + cgstAmount + sgstAmount,
   );
 
   return {
@@ -103,33 +114,14 @@ export const calculateInvoiceTotalsFromAmount = (
   const discountAmount = roundCurrency(Math.max(0, input.discountAmount));
   const packing = roundCurrency(input.packing);
   const courier = roundCurrency(input.courier);
-  const taxableAmount = roundCurrency(Math.max(0, subtotal - discountAmount));
+  const taxableAmount = roundCurrency(Math.max(0, subtotal - discountAmount) + (input.chargesBeforeGst ? packing + courier : 0));
 
-  const derivedCgstRate =
-    input.cgstAmount !== undefined
-      ? taxableAmount > 0
-        ? (toFiniteNumber(input.cgstAmount) / taxableAmount) * 100
-        : 0
-      : toFiniteNumber(input.cgstRate);
-  const derivedSgstRate =
-    input.sgstAmount !== undefined
-      ? taxableAmount > 0
-        ? (toFiniteNumber(input.sgstAmount) / taxableAmount) * 100
-        : 0
-      : toFiniteNumber(input.sgstRate);
-
-  const cgstRate = clampPercentage(derivedCgstRate);
-  const sgstRate = clampPercentage(derivedSgstRate);
-  const cgstAmount =
-    input.cgstAmount !== undefined
-      ? roundCurrency(input.cgstAmount)
-      : roundCurrency((taxableAmount * cgstRate) / 100);
-  const sgstAmount =
-    input.sgstAmount !== undefined
-      ? roundCurrency(input.sgstAmount)
-      : roundCurrency((taxableAmount * sgstRate) / 100);
+  const cgst = resolveInvoiceTax(taxableAmount, input.cgstRate, input.cgstAmount);
+  const sgst = resolveInvoiceTax(taxableAmount, input.sgstRate, input.sgstAmount);
+  const cgstRate = cgst.rate, sgstRate = sgst.rate;
+  const cgstAmount = cgst.amount, sgstAmount = sgst.amount;
   const finalAmount = roundCurrency(
-    taxableAmount + packing + courier + cgstAmount + sgstAmount,
+    taxableAmount + (input.chargesBeforeGst ? 0 : packing + courier) + cgstAmount + sgstAmount,
   );
 
   return {

@@ -1,3 +1,4 @@
+import { inwardCreationKey, completeInwardCreation } from "../utils/inwardCreationKey";
 // src/store/inwardGaugeStore.ts
 import { create } from "zustand";
 import { apiClient, ApiError } from "../services/api";
@@ -792,7 +793,7 @@ export const useInwardGaugeStore = create<InwardGaugeState>((set, get) => ({
         const createEndpoint = duplicateConfirmationToken
           ? `/gauge?duplicate_confirmation_token=${encodeURIComponent(duplicateConfirmationToken)}`
           : "/gauge";
-        const gaugeData = await apiClient.post<CombinedGaugeData>(createEndpoint, newGauge);
+        const gaugeData = await apiClient.post<CombinedGaugeData>(createEndpoint, newGauge, { headers: { "Idempotency-Key": inwardCreationKey(inwardId, newGauge) } });
         const createdGaugeId = gaugeData?.id;
         if (!createdGaugeId) return null;
         let gaugeInfo: RegisterGaugeResponse = {} as RegisterGaugeResponse;
@@ -863,6 +864,7 @@ export const useInwardGaugeStore = create<InwardGaugeState>((set, get) => ({
             },
           });
 
+          completeInwardCreation(inwardId);
           return gaugeData as CombinedGaugeData;
         }
 
@@ -935,6 +937,7 @@ export const useInwardGaugeStore = create<InwardGaugeState>((set, get) => ({
           lastFetchCalibrationListByInwardId: filterRecordByPrefix(get().lastFetchCalibrationListByInwardId, cachePrefix),
         });
 
+        completeInwardCreation(inwardId);
         return linked as unknown as CombinedGaugeData;
       }
     ) as Promise<CombinedGaugeData | null>,
